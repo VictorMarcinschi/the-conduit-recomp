@@ -1,0 +1,91 @@
+# Title addresses the runtime needs, emitted by wrc_recomp into generated/title_symbols.cpp as
+# wrc::sym::<name>. Addresses only. Facts: docs/OS_NOTES_RCJP8P.md.
+r2                            0x8075A6E0
+r13                           0x80752260
+stack_top                     0x80769130
+# OS context / thread primitives
+OSSaveContext                 0x8013DD7C
+OSLoadContext                 0x8013DDFC
+OSSetCurrentContext           0x8013DD14
+OSClearContext                0x8013DF3C
+OSInitContext                 0x8013DF60
+SelectThread                  0x801451D0
+OSExitThread                  0x801456B8
+__OSThreadInit                0x80144BE4
+OSInitThreadQueue             0x80144E68
+OSCreateThread                0x8014544C
+OSResumeThread                0x80145ABC
+OSSuspendThread               0x80145D54
+OSSleepThread                 0x80145EE8
+OSWakeupThread                0x80145FD4
+OSJoinThread                  0x8014597C
+OSYieldThread                 0x80145410
+# scheduler data
+RunQueue                      0x806490F0
+RunQueueBits                  0x80750D90
+RunQueueHint                  0x80750D8C
+Reschedule                    0x80750D88
+SwitchThreadCallback          0x8074A588
+IdleContext                   0x806491F0
+DefaultThread                 0x80648DD8
+# interrupts / alarms
+__OSDispatchInterrupt         0x80142488
+__OSInterruptInit             0x80142068
+__OSSetInterruptHandler       0x80142044
+__OSUnmaskInterrupts          0x80142408
+DecrementerExceptionCallback  0x8013C9C4
+__OSInitAlarm                 0x8013C500
+OSCreateAlarm                 0x8013C558
+OSSetAlarm                    0x8013C7B8
+OSExceptionInit               0x8013C028
+DBInit                        0x8013AEFC
+__AIClockInit                 0x8013D214
+# WPAD extension encryption (decompiled 2026-11-10, docs/BOOT_RCJP8P.md): channel control
+# block pointers, decrypt routine (byte check before use), table offsets inside a block
+WPADChannelBlocks             0x80672270
+WPADDecryptExtension          0x801A9528
+WPADExtAddTable               0x00000974
+WPADExtXorTable               0x0000097C
+# game state for the input layer (found by memory diffs, docs/INPUT.md): word, 0 in the
+# front-end and non-zero from the moment a level starts loading; byte, 1 while the pause menu is up
+GameLevelLoaded               0x80624A90
+GamePausedFlag                0x80624A64
+# Direct mouse aim (docs/INPUT.md, runs aimtrace / aimdump / aimpitch2): the strat native
+# ass_WiiGetPointerPos, its controller lookup (manager pointer in .sbss, index -> controller
+# object), and strat offsets: angles X (pitch) / Y (yaw) as floats, 4096 per turn, previous-
+# frame copies at +0xB0 / +0xE0 from them; the player's body yaw accumulates while the pointer
+# is outside the dead zone; the player's camera strat (pointer at player + 0x268) holds the aim
+# angles, its pitch recomputed from the pointer each frame (springs back). The aim pitch is not a
+# player field: player + 0x8B0 was the camera only when it sat right after the player in the heap
+# (03_01 start); starting in 03_02 it is elsewhere (runs pitch0302 / layout0302b)
+AssWiiGetPointerPos           0x800FB478
+WiiControllerForIndex         0x800149F8
+WiiControllerManager          0x8074CEE8
+StratBodyYaw                  0x00000244
+StratPitch                    0x00000240
+StratCamera                   0x00000268
+# ass_ForceCameraUpdate: camera strat table (index from the script), camera object at +0x304,
+# camera update function
+AssForceCameraUpdate          0x800826F8
+CameraStratTable              0x80624A78
+CameraUpdate                  0x8002D664
+# Frame rate (docs/PERFORMANCE.md "60 fps"): the engine's frame-rate setting (.sdata word, 30 on
+# the disc; 20 / 30 / 60 accepted), its init (FUN_8005F398 sets the limiter target and int fps
+# from it, FUN_8005F45C the retraces per frame 3 / 2 / 1, FUN_800610BC the first time step), the
+# per-frame update that sets the time step from the measured frame time (dt = us * 1e-6, at most
+# 1/15 s) and the game clock it advances (float seconds, += dt every frame)
+EngineFrameRate               0x8074A3E0
+EngineFrameRateInit           0x8005F398
+EngineFrameUpdate             0x800DD6E8
+GameFrameDt                   0x80624A44
+GameClock                     0x80624A58
+# Use prompts (docs/INPUT.md "E: interact and ammo crates", runs flashtrace1 / ekey-live): the strat
+# native table ((name, function) pairs with gaps, scanned by WRC_NATIVE_TRACE), and the two Flash
+# natives the HUD strat shows / hides instruction texts with (vShowInstructionText /
+# vHideInstructionText, the crate prompt among them), with their native table entries (checked)
+NativeTableStart              0x8055DC28
+NativeTableEnd                0x805624F0
+AssFlashMovieCallY            0x8007D0E4
+AssFlashMovieCall             0x8007D2F0
+NativeFlashMovieCallY         0x8055ECD8
+NativeFlashMovieCall          0x8055EBE0

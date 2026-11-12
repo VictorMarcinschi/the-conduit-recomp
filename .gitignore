@@ -1,0 +1,28 @@
+# Nothing from the disc, nothing generated from it, nothing written at run time.
+/gamedata/
+/generated*/
+/userdata/
+/build*/
+/out/
+
+# Captures, logs, dumps, profiles
+*.log
+/logs/
+/captures/
+*.gxcap
+*.dmp
+*.trace
+
+# Decompiler / analysis projects (contain game code)
+*.gpr
+*.rep/
+*.lock
+*.lock~
+
+# Host / editor noise
+.vs/
+.vscode/
+*.user
+__pycache__/
+*.pyc
+.claude/settings.local.json

@@ -1,0 +1,23 @@
+# HLE replacements for RCJP8P: <address> <wrc::hle function>. Addresses only.
+# Context switching (docs/RUNTIME.md): the scheduler stays recompiled, the switch is a fiber switch.
+0x801451D0 SelectThread
+0x8013DDFC OSLoadContext
+0x8013DD7C OSSaveContext
+# Debug output into the runtime log (docs/BOOT_RCJP8P.md).
+0x8013E348 OSReport
+0x8013E3D8 OSPanic
+0x80140518 OSFatal
+# MSL printf (the engine's debug prints; stdout goes nowhere on a retail console).
+0x80178C30 msl_printf
+# DSP boot handshake: the DSP is native AX HLE (runtime/os/hle_os.cpp).
+0x8013D434 __OSInitAudioSystem
+0x8013D5FC __OSStopAudioSystem
+# Real-mode call for BAT setup: no MMU in the runtime (runtime/os/hle_os.cpp).
+0x80142F5C RealMode
+# Strat native ass_WiiGetPointerPos (script native table entry 0x80562050 -> 0x800FB478): the player
+# strat reads the Wii pointer through it once per frame. Native version = original getter plus
+# direct mouse aim (docs/INPUT.md); it checks the original's bytes before taking over the aim.
+0x800FB478 ass_WiiGetPointerPos
+# Strat native ass_ForceCameraUpdate (0x800826F8): the player strat calls it once per frame after
+# computing its aim angles from the pointer; direct aim puts its own pitch there first.
+0x800826F8 ass_ForceCameraUpdate

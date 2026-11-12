@@ -1,0 +1,54 @@
+# Function names for The Conduit (RCJP8P), addresses only (no game bytes).
+# Format: <module>:<address> <size> <name>   module = dol or REL module id
+# Every entry that a patch relies on also carries the SHA-1 of the function's first 32 bytes
+# in the patch list, which checks it before applying.
+dol:0x80159998 0x180 AIInit  # via SDK banner reference
+dol:0x80159DE8 0x54 AXInit  # via SDK banner reference
+dol:0x80159E3C 0x80 AXInit_1  # via SDK banner reference
+dol:0x8016795C 0xC0 DSPInit  # via SDK banner reference
+dol:0x8014AF58 0x154 DVDInit  # via SDK banner reference
+dol:0x801952C8 0xF8 ENCInit  # via SDK banner reference
+dol:0x80182690 0x1C4 EXIInit  # via SDK banner reference
+dol:0x80168828 0x504 GXInit  # via SDK banner reference
+dol:0x801994A4 0x444 KPADInit  # via SDK banner reference
+dol:0x801910E0 0x12C NANDInit  # via SDK banner reference
+dol:0x80355948 0xF0 NCDInit  # via SDK banner reference
+dol:0x8035CA88 0x8C NHTTPInit  # via SDK banner reference
+dol:0x8035CE20 0x84 NHTTPCREATEInit  # via SDK banner reference
+dol:0x803608F4 0x38 NWC24Init  # via SDK banner reference
+dol:0x8036094C 0x1CC NWC24Init_1  # via SDK banner reference
+dol:0x8013BAA4 0x584 OSInit  # via SDK banner reference
+dol:0x801589E0 0x15C PADInit  # via SDK banner reference
+dol:0x80518200 0x310 PMICInit  # via SDK banner reference
+dol:0x8019240C 0xA0 SCInit  # via SDK banner reference
+dol:0x80183B50 0xC0 SIInit  # via SDK banner reference
+dol:0x8036ADE4 0x1CC SOInit  # via SDK banner reference
+dol:0x8036BF1C 0xF0 SOCKETInit  # via SDK banner reference
+dol:0x8036D590 0x158 SSLInit  # via SDK banner reference
+dol:0x801540DC 0x548 VIInit  # via SDK banner reference
+dol:0x8019CAA4 0x260 WPADInit  # via SDK banner reference
+dol:0x801F4898 0x0 HBMInit_candidate  # via SDK banner reference (Ghidra pointer xref), size from dtk pending
+dol:0x8038B86C 0x0 DWCInit_candidate  # via SDK banner reference (Ghidra pointer xref), size from dtk pending
+# OS threads / context / interrupts (identified 2026-11-10 from Ghidra decompiles of main.dol)
+dol:0x8013DD7C 0x80 OSSaveContext
+dol:0x8013DD70 0xC OSGetCurrentContext
+dol:0x8013DF60 0xBC OSInitContext
+dol:0x8013DEDC 0x30 OSSwitchFiber
+dol:0x80144E78 0xC OSGetCurrentThread
+dol:0x80144E84 0x2C OSIsThreadTerminated
+dol:0x80144F28 0x68 UnsetRun
+dol:0x80144F90 0x3C __OSGetEffectivePriority
+dol:0x80144FCC 0x1B4 SetEffectivePriority
+dol:0x80145180 0x50 UpdatePriority
+dol:0x80145410 0x3C OSYieldThread
+dol:0x8014544C 0x26C OSCreateThread
+dol:0x801456B8 0xE4 OSExitThread
+dol:0x8014597C 0x140 OSJoinThread
+dol:0x80145ABC 0x298 OSResumeThread
+dol:0x80145D54 0x194 OSSuspendThread
+dol:0x80145FD4 0xF4 OSWakeupThread
+dol:0x801460C8 0xEC OSSetThreadPriority
+dol:0x801461B4 0x30 OSSetThreadSpecific
+dol:0x801461E4 0x38 OSGetThreadSpecific
+dol:0x8014629C 0xA8 OSSleepTicks
+dol:0x80142488 0x2A4 __OSDispatchInterrupt

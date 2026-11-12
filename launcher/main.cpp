@@ -1,0 +1,240 @@
+// Entry point of the recompiled game.
+//   conduit [--headless] [--seconds N] [--gamedata DIR] [--user DIR] [--log FILE] [--selftest threads]
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <chrono>
+
+#include "core/crash.h"
+#include "core/loader.h"
+#include "core/log.h"
+#include "core/profiler.h"
+#include "core/memory.h"
+#include "cpu/guest.h"
+
+#if WRC_HAVE_GENERATED
+#include "gx/gx.h"
+#include "audio/audio_out.h"
+#include "gx/capture.h"
+#include "gx/present.h"
+#include "input/input.h"
+#if WRC_HAVE_VULKAN
+#include "gpu/renderer.h"
+#endif
+#include "window.h"
+#include "hw/vi.h"
+#include "ios/ios.h"
+#include "os/boot.h"
+#include "os/frame_rate.h"
+#include "os/guest_call.h"
+#include "os/interrupts.h"
+#include "os/threads.h"
+#include "os/title_symbols.h"
+#endif
+
+namespace wrc {
+int selftest_threads(CPU& c);
+}
+
+namespace {
+struct Options {
+  bool headless = false;
+  double seconds = 0.0;  // 0 = no limit
+  std::string gamedata = "gamedata/extracted";
+  std::string userdata = "userdata";
+  std::string log = "";
+  std::string selftest = "";
+};
+
+Options parse(int argc, char** argv) {
+  Options o;
+  for (int i = 1; i < argc; ++i) {
+    auto is = [&](const char* s) { return std::strcmp(argv[i], s) == 0; };
+    auto next = [&]() -> const char* {
+      if (i + 1 >= argc) wrc::fatal("option %s needs a value", argv[i]);
+      return argv[++i];
+    };
+    if (is("--headless")) o.headless = true;
+    else if (is("--seconds")) o.seconds = std::atof(next());
+    else if (is("--gamedata")) o.gamedata = next();
+    else if (is("--user")) o.userdata = next();
+    else if (is("--log")) o.log = next();
+    else if (is("--selftest")) o.selftest = next();
+    else wrc::fatal("unknown option %s", argv[i]);
+  }
+  return o;
+}
+
+#if WRC_HAVE_GENERATED
+// Time limit for bounded runs (recomp-test-runs rules) and a heartbeat showing where the guest
+// is, so a stall is visible in the log. Reads guest state racily: diagnostics only.
+void start_watchdog(double seconds) {
+  std::thread([seconds] {
+    using clock = std::chrono::steady_clock;
+    auto t0 = clock::now();
+    for (int beat = 1;; ++beat) {
+      std::this_thread::sleep_for(std::chrono::seconds(5));
+      double el = std::chrono::duration<double>(clock::now() - t0).count();
+      if (const wrc::CPU* c = wrc::os::current_cpu())
+        WRC_INFO("heartbeat %.0f s: guest function 0x%08X lr 0x%08X", el, c->pc, c->lr);
+      WRC_INFO("%s", wrc::ios::ios_debug_state().c_str());
+      WRC_INFO("%s", wrc::os::tick_debug_state().c_str());
+      // GPU output stall: no new XFB copy for 10 s after the game had been drawing. Logs the CP
+      // and every guest thread once per stall (live run livesel: picture froze, game kept running).
+      {
+        static uint64_t last_xfb = 0, same = 0;
+        static bool reported = false;
+        uint64_t x = wrc::gx::stats().xfb_copies;
+        same = (x == last_xfb) ? same + 1 : 0;
+        last_xfb = x;
+        WRC_INFO("%s", wrc::gx::cp_debug_state().c_str());
+        if (same >= 2 && x > 300 && !reported) {
+          reported = true;
+          WRC_WARN("GPU output stalled: no XFB copy for %llu s (after %llu); guest threads:",
+                   (unsigned long long)(same * 5), (unsigned long long)x);
+          wrc::os::dump_threads();
+        }
+        if (!same) reported = false;
+      }
+      if (seconds > 0 && el >= seconds) {
+        WRC_INFO("time limit of %.0f s reached: stopping", seconds);
+        wrc::os::dump_threads();
+        std::fflush(nullptr);
+        TerminateProcess(GetCurrentProcess(), 0);  // _Exit ran DLL shutdown, which can block in the GPU driver (run mdiff2)
+      }
+    }
+  }).detach();
+}
+#endif
+
+std::string find_dol(const std::string& root) {
+  namespace fs = std::filesystem;
+  for (const fs::path p : {fs::path(root) / "sys" / "main.dol", fs::path(root) / "DATA" / "sys" / "main.dol"})
+    if (fs::exists(p)) return p.string();
+  return "";
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  Options opt = parse(argc, argv);
+  wrc::log_init(opt.log.empty() ? nullptr : opt.log.c_str());
+  WRC_INFO("The Conduit (RCJP8P) static recompilation");
+  WRC_INFO("gamedata=%s user=%s headless=%d seconds=%.1f vulkan=%d generated=%d", opt.gamedata.c_str(),
+           opt.userdata.c_str(), opt.headless, opt.seconds, WRC_HAVE_VULKAN, WRC_HAVE_GENERATED);
+#if !WRC_HAVE_GENERATED
+  WRC_WARN("no generated guest code linked (run the recompiler on the extracted main.dol first)");
+  return 0;
+#else
+  wrc::crash_handler_install();
+  const char* merr = nullptr;
+  if (!wrc::memory_init(&merr)) wrc::fatal("guest memory: %s", merr);
+  std::string dol = find_dol(opt.gamedata), err;
+  if (dol.empty()) wrc::fatal("main.dol not found under %s (README: extraction)", opt.gamedata.c_str());
+  uint32_t entry = wrc::load_dol(dol, &err);
+  if (!entry) wrc::fatal("loading %s: %s", dol.c_str(), err.c_str());
+  WRC_INFO("loaded %s, entry 0x%08X", dol.c_str(), entry);
+  wrc::os::frame_rate_init();  // WRC_FPS=60: the engine's own 60 fps mode
+
+  static wrc::CPU boot{};
+  boot.r[1] = wrc::sym::stack_top - 0x40;
+  boot.r[2] = wrc::sym::r2;
+  boot.r[13] = wrc::sym::r13;
+  boot.msr = 0x2032;            // FP | IR | DR | RI, interrupts off (as after the apploader)
+  boot.hid2 = 0xA0000000u;      // LSQE | PSE: paired singles and quantized loads enabled
+  boot.gqr[0] = 0;
+  wrc::fpscr_changed(boot);
+  wrc::os::threads_init(boot);
+  wrc::os::interrupts_init();
+
+  if (opt.selftest == "threads") return wrc::selftest_threads(boot);
+  if (!opt.selftest.empty()) wrc::fatal("unknown self-test '%s'", opt.selftest.c_str());
+
+  // Boot: what the apploader / IOS leave behind, then the DOL entry on the boot fiber.
+  wrc::os::BootOptions bo;
+  bo.disc_root = std::filesystem::path(dol).parent_path().parent_path().string();
+  if (!wrc::os::boot_environment(boot, bo, &err)) wrc::fatal("boot environment: %s", err.c_str());
+  wrc::ios::ios_init(bo.disc_root, opt.userdata);
+  wrc::hw::vi_init();
+  wrc::hw::ai_init();
+  wrc::hw::dsp_init();
+  wrc::audio::audio_out_init(32029);  // the DSP's 32 kHz is 54 MHz / 1686
+  wrc::gx::gx_init();
+#if WRC_HAVE_VULKAN
+  if (!std::getenv("WRC_NO_RENDER")) {  // WRC_NO_RENDER=1: parse GX only (Phase 5 behaviour)
+    std::string rerr;
+    if (!wrc::gpu::renderer_init(&rerr)) wrc::fatal("renderer: %s", rerr.c_str());
+    // WRC_CAPTURE_DARK=1: capture two frames when the picture turns black after bright frames
+    // (up to 3 times per run): the dark-frame bug of live run live0203.
+    if (std::getenv("WRC_CAPTURE_DARK"))
+      wrc::gpu::set_xfb_brightness_hook([](uint32_t mean) {
+        static uint32_t bright_frames = 0, triggers = 0;
+        if (mean >= 20) ++bright_frames;
+        else if (mean < 3 && bright_frames >= 900 && triggers < 3) {  // 30 s bright first: skips the intro
+          ++triggers;
+          bright_frames = 0;
+          WRC_INFO("capture: picture turned black (mean %u): capturing the next 2 frames", mean);
+          wrc::gx::capture_request_next(2);
+        }
+      });
+  }
+#endif
+  wrc::input::input_init(!opt.headless);
+  bool vk_present = false;
+#if WRC_HAVE_VULKAN
+  // Swapchain presenter (WRC_RES_SCALE > 1 / WRC_PRESENT=vulkan): VI retraces pick the frame;
+  // guest-memory frames only for XFBs the CPU drew. The GDI window then takes no frames.
+  if (!opt.headless && !std::getenv("WRC_NO_RENDER") && wrc::gpu::presenter_wanted()) {
+    vk_present = true;
+    wrc::gx::set_scanout_listener([](uint32_t top, bool on) { wrc::gpu::presenter_retrace(top, on); });
+    wrc::gx::set_frame_listener(
+        [](const wrc::gx::Frame& f) { wrc::gpu::presenter_cpu_frame(f.rgba.data(), f.width, f.height); },
+        [] { return wrc::gpu::presenter_wants_cpu_frame(); });
+  }
+#endif
+  wrc::gx::present_init(!opt.headless && !vk_present);
+  if (!opt.headless) wrc::start_window();
+  start_watchdog(opt.seconds);
+  // WRC_MEMDUMP=<s>[,<s>...]: write MEM1 (24 MB at 0x80000000) next to the log at those seconds
+  // (WRC_MEMDUMP_MEM2=1: MEM2 too)
+  // (dev: finding game variables by diffing; racy by design).
+  if (const char* md = std::getenv("WRC_MEMDUMP"); md && !opt.log.empty()) {
+    std::string dir = opt.log.substr(0, opt.log.find_last_of("/\\") + 1), list = md;
+    std::thread([dir, list] {
+      auto t0 = std::chrono::steady_clock::now();
+      size_t pos = 0;
+      while (pos < list.size()) {
+        size_t e = list.find(',', pos);
+        double at = std::atof(list.substr(pos, e == std::string::npos ? std::string::npos : e - pos).c_str());
+        pos = e == std::string::npos ? list.size() : e + 1;
+        std::this_thread::sleep_until(t0 + std::chrono::duration<double>(at));
+        char name[64];
+        std::snprintf(name, sizeof name, "mem1_%07.2f.bin", at);
+        if (FILE* f = std::fopen((dir + name).c_str(), "wb")) {
+          std::fwrite(wrc::host(0x80000000u), 1, 24u << 20, f);
+          std::fclose(f);
+          WRC_INFO("memdump: %s", name);
+        }
+        if (const char* m2 = std::getenv("WRC_MEMDUMP_MEM2"); m2 && *m2 == '1') {  // + MEM2 (64 MB at 0x90000000)
+          std::snprintf(name, sizeof name, "mem2_%07.2f.bin", at);
+          if (FILE* f = std::fopen((dir + name).c_str(), "wb")) {
+            std::fwrite(wrc::host(0x90000000u), 1, 64u << 20, f);
+            std::fclose(f);
+          }
+        }
+      }
+    }).detach();
+  }
+  if (!opt.log.empty()) {  // WRC_PROFILE: report next to the log
+    std::string dir = opt.log.substr(0, opt.log.find_last_of("/\\") + 1);
+    wrc::profiler_start((dir + "profile.txt").c_str());
+  }
+  WRC_INFO("starting __start at 0x%08X", entry);
+  wrc::call_guest(boot, entry);
+  wrc::fatal("__start returned (function 0x%08X)", boot.pc);
+#endif
+}

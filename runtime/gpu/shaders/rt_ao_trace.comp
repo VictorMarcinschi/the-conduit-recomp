@@ -1,0 +1,139 @@
+#version 460
+// Ray-traced ambient occlusion (runtime/gpu/rt.cpp, docs/GX_RCJP8P.md "Ray-traced ambient
+// occlusion"): per AO pixel, the view-space position from the depth buffer and the world pass's
+// projection, the normal from the normals target, and short cosine-weighted rays against this
+// frame's view-space scene. Output: RGB = what the scene colour is multiplied by, A = view
+// distance (0: no geometry). RGB is the visibility, plus (bounce light, pc.gi > 0) what the
+// occluders give back instead of black. The pixel's colour c is albedo x its (baked) light E; an
+// occluder with albedo a under light E' sends back a x E', which adds c x a x E' / E. The light is
+// baked and smooth over the ray length, so E' / E is taken as 1: the multiplier gains the
+// occluder's base texture colour (its albedo), weighted like the occlusion it replaces.
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
+layout(set = 0, binding = 1) uniform sampler2D depth_tex;   // internal resolution
+layout(set = 0, binding = 2) uniform sampler2D normal_tex;  // internal resolution, view space, n * 0.5 + 0.5
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D out_ao;
+struct Attr {
+  vec2 uv;
+  uint color;  // RGBA8, R low
+  uint tex;    // renderer texture index, 0xFFFF none
+};
+layout(set = 0, binding = 4, std430) readonly buffer Indices { uint idx[]; };
+layout(set = 0, binding = 5, std430) readonly buffer Attrs { Attr attr[]; };
+// Shadows of the game's local lights (pc.soft > 0): one ray per pixel to the light the pixel's draw
+// is lit by. out_sh: RGB visibility of that light, A view distance (0: no local light here, so the
+// filter does not mix lit and unlit surfaces).
+layout(set = 0, binding = 6, std430) readonly buffer Lights { vec4 light_pos[8]; };  // view space
+layout(set = 0, binding = 7) uniform sampler2D share_tex;  // gx_uber.frag out_share
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D out_sh;
+layout(set = 1, binding = 2) uniform sampler2D textures[];  // the renderer's texture table
+
+layout(push_constant) uniform Push {
+  vec4 proj0;     // XF projection p0 p1 p2 p3 (perspective)
+  vec4 proj1;     // p4 p5, viewport z range / 2^24, far z / 2^24
+  vec4 vp;        // viewport wd, ht, x origin, y origin (EFB pixels, scissor offset applied)
+  ivec4 rect;     // AO pixels to fill: x0 y0 x1 y1
+  float full_per_ao;  // internal-resolution pixels per AO pixel
+  float inv_scale;    // EFB pixels per internal-resolution pixel
+  float radius;
+  uint rays;
+  float gi;       // bounce light strength (0: off)
+  float soft;     // shadows: radius of the light source (0: shadows off)
+  float lamp;     // shadows: occluders nearer than this to the light are its own housing
+} pc;
+
+// Albedo of the scene at a hit: its base texture (a blurred level: the bounce is diffuse); grey
+// for triangles without one. The per-vertex channel colour (attr.color: the baked light, for
+// effects that need the hit's radiance) is not used here.
+vec3 hit_albedo(uint prim, vec2 bary) {
+  uint i0 = idx[3u * prim], i1 = idx[3u * prim + 1u], i2 = idx[3u * prim + 2u];
+  uint t = attr[i0].tex;
+  if (t == 0xFFFFu) return vec3(0.5);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
+  vec2 uv = attr[i0].uv * w.x + attr[i1].uv * w.y + attr[i2].uv * w.z;
+  return textureLod(textures[nonuniformEXT(t & 0xFFFFu)], uv, 3.0).rgb;
+}
+
+// View-space z (negative in front of the camera) of a depth-buffer value; 1 when there is none.
+float view_z(float d) {
+  float den = d - pc.proj1.w + pc.proj1.z * pc.proj1.x;
+  return den < -1e-9 ? -pc.proj1.z * pc.proj1.y / den : 1.0;
+}
+
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+void main() {
+  ivec2 p = pc.rect.xy + ivec2(gl_GlobalInvocationID.xy);
+  if (p.x >= pc.rect.z || p.y >= pc.rect.w) return;
+  ivec2 fp = ivec2((vec2(p) + 0.5) * pc.full_per_ao);  // the internal-resolution pixel under the centre
+  float d = texelFetch(depth_tex, fp, 0).r;
+  float z = view_z(d);
+  if (d >= 1.0 || z >= -1e-3) {
+    imageStore(out_ao, p, vec4(1.0, 1.0, 1.0, 0.0));
+    imageStore(out_sh, p, vec4(1.0, 1.0, 1.0, 0.0));
+    return;
+  }
+  vec2 e = (vec2(fp) + 0.5) * pc.inv_scale;  // EFB pixel coordinate
+  vec3 P = vec3(((e.x - pc.vp.z) / pc.vp.x * -z - pc.proj0.y * z) / pc.proj0.x,
+                ((e.y - pc.vp.w) / pc.vp.y * -z - pc.proj0.w * z) / pc.proj0.z, z);
+  vec3 n = normalize(texelFetch(normal_tex, fp, 0).xyz * 2.0 - 1.0);
+
+  // The depth buffer is a float near 1: the position is uncertain by about z^2 * 6e-6.
+  float bias = 0.01 + z * z * 2.5e-5;
+  vec3 o = P + n * bias;
+  vec3 t = normalize(abs(n.y) < 0.9 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
+  vec3 b = cross(n, t);
+  // A fixed 4 x 4 screen pattern (no change from frame to frame: nothing to flicker); the filter
+  // passes average it out.
+  float rot = ign(vec2(p & 3) * 1.7 + 3.1);
+  float jit = ign(vec2((p.yx + 1) & 3) * 2.3 + 11.7);
+  float occ = 0.0;
+  vec3 bounce = vec3(0.0);
+  for (uint i = 0u; i < pc.rays; ++i) {
+    float u = fract(jit + (float(i) + 0.5) / float(pc.rays));
+    float a = 6.2831853 * fract(rot + float(i) * 0.61803399);
+    float r = sqrt(u);
+    vec3 dir = normalize(t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - u)));
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, o, bias, dir, pc.radius);
+    while (rayQueryProceedEXT(q)) {
+    }
+    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+      float k = 1.0 - rayQueryGetIntersectionTEXT(q, true) / pc.radius;
+      occ += k * k;
+      if (pc.gi > 0.0)
+        bounce += k * k * hit_albedo(uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)),
+                                     rayQueryGetIntersectionBarycentricsEXT(q, true));
+    }
+  }
+  float inv = pc.rays != 0u ? 1.0 / float(pc.rays) : 0.0;
+  // never brighter than unoccluded
+  imageStore(out_ao, p, vec4(min(vec3(1.0 - occ * inv) + bounce * (inv * pc.gi), vec3(1.0)), -z));
+
+  vec4 sh = vec4(1.0, 1.0, 1.0, 0.0);
+  if (pc.soft > 0.0) {
+    vec4 share = texelFetch(share_tex, fp, 0);
+    uint li = uint(share.a * 255.0 + 0.5);
+    if (li >= 1u && li <= 8u) {
+      sh.a = -z;
+      if (min(share.r, min(share.g, share.b)) < 0.98) {  // the light reaches this surface at all
+        // a point of the source's sphere, by the same fixed pattern
+        float zc = jit * 2.0 - 1.0, rr = sqrt(max(0.0, 1.0 - zc * zc)), a = 6.2831853 * rot;
+        vec3 dv = light_pos[li - 1u].xyz + vec3(rr * cos(a), rr * sin(a), zc) * pc.soft - o;
+        float dist = length(dv);
+        if (dist > pc.lamp + 2.0 * bias) {
+          rayQueryEXT q;
+          rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, o, bias, dv / dist,
+                                dist - pc.lamp);
+          while (rayQueryProceedEXT(q)) {
+          }
+          if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) sh.rgb = vec3(0.0);
+        }
+      }
+    }
+  }
+  imageStore(out_sh, p, sh);
+}

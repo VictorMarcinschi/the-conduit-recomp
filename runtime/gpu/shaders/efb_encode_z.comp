@@ -1,0 +1,60 @@
+// Depth EFB copy (EFB pixel format Z24) to texture, step 1: the depth buffer region -> one encoded
+// texel value per texel, exactly what the CPU path writes into guest memory (renderer.cpp
+// resolve_all + write_copy + write_texture_copy with depth = true): 24-bit Z from the float depth
+// (z = d * 2^24 rounded half up, clamped), as bytes R = bits 23-16, G = 15-8, B = 7-0, A = 255; the
+// half-size box filter averages those bytes; then the copy format's bits, where Z16 (copy format
+// 3) is R G and Z16L (0xC) is G B. With an internal resolution above 1x each native pixel takes the
+// scaled pixel at the centre of its block, as efb_down_z.comp does. Steps 2 (efb_tile.comp,
+// efb_decode.comp) are the same as for colour copies.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D depth;                 // D32, scaled
+layout(binding = 1, r32ui) uniform writeonly uimage2D enc;
+layout(push_constant) uniform P {
+  ivec4 src;  // x, y, w, h of the EFB region (native pixels)
+  ivec4 dst;  // texture w, h, copy format, flags (1 half) | scale << 8
+} p;
+
+ivec4 ld(int x, int y) {
+  x = min(x, p.src.z - 1);
+  y = min(y, p.src.w - 1);
+  int s = p.dst.w >> 8;
+  float d = texelFetch(depth, ivec2(p.src.x + x, p.src.y + y) * s + ivec2(s / 2), 0).r;
+  // round half up without adding 0.5 in float: above 2^23 the product is already a whole number
+  // and zf + 0.5 would round to even (one too high for every odd value)
+  float zf = d * 16777216.0;
+  int z = int(zf);
+  if (zf - float(z) >= 0.5) ++z;
+  z = clamp(z, 0, 0xFFFFFF);
+  return ivec4(z >> 16, (z >> 8) & 255, z & 255, 255);
+}
+
+void main() {
+  ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+  if (t.x >= p.dst.x || t.y >= p.dst.y) return;
+  ivec4 c;
+  if ((p.dst.w & 1) != 0)
+    c = (ld(2 * t.x, 2 * t.y) + ld(2 * t.x + 1, 2 * t.y) + ld(2 * t.x, 2 * t.y + 1) + ld(2 * t.x + 1, 2 * t.y + 1) + 2) / 4;
+  else
+    c = ld(t.x, t.y);
+  int r = c.r, g = c.g, b = c.b, a = c.a;
+  uint e = 0u;
+  switch (p.dst.z) {
+    case 0x0: e = uint(r >> 4); break;
+    case 0x1: case 0x8: e = uint(r); break;
+    case 0x7: e = uint(a); break;
+    case 0x9: e = uint(g); break;
+    case 0xA: e = uint(b); break;
+    case 0x2: e = uint(((a >> 4) << 4) | (r >> 4)); break;
+    case 0x3: e = uint(r << 8 | g); break;
+    case 0xB: e = uint(g << 8 | r); break;
+    case 0xC: e = uint(g << 8 | b); break;
+    case 0x4: e = uint((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)); break;
+    case 0x5:
+      e = a >= 224 ? uint(0x8000 | (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3))
+                   : uint((a >> 5) << 12 | (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4));
+      break;
+    case 0x6: e = uint(a) << 24 | uint(r) << 16 | uint(g) << 8 | uint(b); break;
+  }
+  imageStore(enc, t, uvec4(e));
+}

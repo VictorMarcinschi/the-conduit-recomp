@@ -1,0 +1,35 @@
+#version 460
+// One direction of the depth-aware filter over the traced AO (rt_ao_trace.comp output:
+// RGB multiplier, A view distance, 0 = no geometry).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst;
+
+layout(push_constant) uniform Push {
+  ivec4 rect;  // x0 y0 x1 y1
+  ivec2 dir;
+} pc;
+
+void main() {
+  ivec2 p = pc.rect.xy + ivec2(gl_GlobalInvocationID.xy);
+  if (p.x >= pc.rect.z || p.y >= pc.rect.w) return;
+  vec4 c = texelFetch(src, p, 0);
+  if (c.a <= 0.0) {
+    imageStore(dst, p, c);
+    return;
+  }
+  const float g[4] = float[4](0.266, 0.213, 0.110, 0.036);
+  float tol = 0.02 + 0.04 * c.a;
+  vec3 sum = c.rgb * g[0];
+  float wsum = g[0];
+  for (int i = 1; i < 4; ++i)
+    for (int s = -1; s <= 1; s += 2) {
+      ivec2 q = clamp(p + pc.dir * (i * s), pc.rect.xy, pc.rect.zw - 1);
+      vec4 v = texelFetch(src, q, 0);
+      float w = v.a > 0.0 ? g[i] * exp(-abs(v.a - c.a) / tol) : 0.0;
+      sum += v.rgb * w;
+      wsum += w;
+    }
+  imageStore(dst, p, vec4(sum / wsum, c.a));
+}

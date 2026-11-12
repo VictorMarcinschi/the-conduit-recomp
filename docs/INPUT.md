@@ -1,0 +1,165 @@
+# Input (runtime/input/)
+
+The game's own Bluetooth / WPAD / KPAD stack talks to a virtual Wii Remote + Nunchuk
+(runtime/ios/bluetooth.cpp, runtime/input/wiimote.cpp). runtime/input/input.cpp fills the
+remote's state at 100 Hz from the PC devices. Headless runs read only the pad script, never the
+player's keyboard, mouse or pad.
+
+## Bindings (2026-11-10)
+
+Game actions are the game's own default layout (Options > Control Options > Controller Layout,
+preset "Ford"): D-pad up Spin, right Next weapon, down Zoom, left Next grenade; A Jump (and
+"Press A to ..." use prompts); B Shoot; Minus Reload / Pickup; Plus ASE; 1 Score (multiplayer
+only); 2 Pause; Nunchuk C Crouch, Z Target lock; shake Wii Remote = Melee, shake Nunchuk =
+Throw grenade. Home is not mapped.
+
+| Action (Wii button)          | Keyboard / mouse                  | Xbox pad            |
+|------------------------------|-----------------------------------|---------------------|
+| Move (Nunchuk stick)         | W A S D                           | left stick          |
+| Aim / turn (pointer)         | mouse                             | right stick         |
+| Shoot (B)                    | left mouse (gameplay)             | right trigger       |
+| Jump / confirm (A)           | Space, Enter; left mouse in menus | A                   |
+| Target lock (Z)              | 1 (gameplay)                      | left trigger        |
+| Crouch (C)                   | Ctrl                              | B (gameplay)        |
+| Reload / pickup (Minus)      | R; E away from use prompts        | X                   |
+| Interact / ammo crates (A at a "<JUMP> to ..." prompt) | E (open, see below); Enter / Space work | A |
+| ASE (Plus)                   | Shift                             | right stick click   |
+| Score (1, multiplayer only)  | Tab                               | Back / Select       |
+| Pause (2)                    | Esc (gameplay)                    | Start               |
+| Back in menus (B)            | Esc, right mouse                  | B                   |
+| Spin 180 (D-pad up)          | Alt (gameplay); 1 in menus, arrow up | d-pad up         |
+| Next weapon (D-pad right)    | Q (gameplay), 2, arrow right      | d-pad right         |
+| Zoom / scope (D-pad down)    | right mouse (gameplay), 3, arrow down | d-pad down      |
+| Next grenade (D-pad left)    | 4, arrow left                     | d-pad left          |
+| Melee (shake Wii Remote)     | middle mouse                      | left bumper         |
+| Throw grenade (shake Nunchuk, one throw per press) | G           | right bumper        |
+
+Gameplay keys changed on 2026-11-11: E interact / ammo crates (see "E" below), Q next weapon,
+Alt spin 180, right mouse scope, 1 target lock (was right mouse). Alt alone and F10 no longer
+open the window menu (launcher/window.cpp); Alt+F4 still closes. Menus keep left mouse = A,
+right mouse = B.
+
+Menu / gameplay mode comes from the game (title symbols, found by memory diffs, runs pflag /
+pflag2 / modechk): `GameLevelLoaded` 0x80624A90 (word) is 0 in the front-end and non-zero from
+the moment a level starts loading, through streaming into the next part; `GamePausedFlag`
+0x80624A64 (byte) is 1 while the pause menu is up. Gameplay = level loaded and not paused.
+(The first version used a byte of 0x8074CF94, which is part of a 32-bit value, not a flag: it
+flipped when 01_02 streamed in and left the menu bindings on, live run liveaim.) The meaning
+of Esc and pad B is fixed when the key goes down (pausing flips the mode while Esc is held).
+Headless runs log the mode too (`input: gameplay mode` / `menu mode`).
+
+## E: interact and ammo crates (2026-11-11, OPEN: E does not open crates yet)
+
+The Wii game asks for A at ammo crates ("<JUMP> to get Human ammunition", gametext
+Platform-Wii-53) and other use spots ("<JUMP> to interact", Platform-Wii-52); A is also jump, so
+E cannot simply be A. Goal: E presses **A while such a prompt is up**, otherwise Minus (reload /
+pickup). The meaning is fixed when E goes down. Live test 2026-11-11: crates still open only with
+Enter; parked until the end.
+
+- Player and crate scripts read buttons inside the strat VM (the player calls no controller native
+  in gameplay), so a crate press and a jump look the same to the input layer; the HUD shows the
+  prompt. Live runs ekey-live / ekey-live2 / ekey-live3 (`WRC_NATIVE_TRACE=1`, crate in the
+  level picked for it) show it: the HUD strat calls the strat native `ass_FlashMovieCallY`
+  (0x8007D0E4, table entry 0x8055ECD8) with `"vShowInstructionText", <Platform-Wii-53 entry>` when
+  the player reaches the crate and `ass_FlashMovieCall` (0x8007D2F0, 0x8055EBE0)
+  `"vHideInstructionText"` when he leaves. (Pickup / health messages go through
+  `vAddMessageToQueue` / `vClearMessageFromQueue` instead, `ass_FlashMovieCallYI` / `CallI`; a
+  first version hooked those, wrongly.)
+- runtime/input/input.cpp wraps both natives at start (bytes and table entries checked; on a
+  mismatch an error is logged and E stays Minus) and calls the originals via
+  `generated_function()`. **Open bug:** in ekey-live3 the hooks installed without error and the
+  trace saw the Show call, but the hook never logged `input: use prompt ... up`, so E stayed Minus.
+  Next step: log the first calls the hook sees (r3 / r4 / r5 and the name word) in a headless run
+  (`vHideInstructionText` / other `ass_FlashMovieCall` calls happen in 03_02 too), and check that
+  the VM really calls natives through `lookup()` at call time and that r4 (not r5) holds the args.
+- Pad scripts: button `e` behaves like the E key. Headless run ekey2: `e` sends Minus, no jump.
+
+`WRC_NATIVE_TRACE=1` (dev): wraps every strat native (native table 0x8055DC28..0x805624F0, about
+2250 natives), logs each (native, strat) pair the first time it is called in gameplay and again
+after 1 s without calls (`nattrace:`), and every change of the arguments of the Flash HUD natives
+with the strings they point to (`flashtrace:`).
+
+## Mouse look (default on since 2026-11-10; `WRC_MOUSELOOK=0` turns it off)
+
+- The mouse is captured in gameplay and free in menus (see above). F1 releases / captures by
+  hand; switching windows releases it, and moving or clicking in gameplay captures it again.
+- While captured: mouse motion turns the view (left = shoot, right = target lock).
+- How: raw mouse motion (WM_INPUT) and the right stick set the Wii pointer's offset from the
+  screen centre (mouse: in proportion to its speed, smoothed over ~3 polls at 100 Hz). The game
+  turns while the pointer is outside its bounding box, so the view follows and stops with them.
+  Lowering the bounding box in the game's control options feels closer to PC mouse look.
+- `WRC_MOUSE_SENS=<factor>` (default 1.0) scales the mouse offset.
+- Any movement starts just outside the game's dead zone, so the camera turns at once and the
+  crosshair stays near the centre. **Set Options > Control Options > Wii Remote Dead Zone to its
+  minimum (32 x 22)** once (saved in the profile); `WRC_AIM_DEADZONE` (default 0.03 of the
+  picture width) is the offset the input layer starts at. Default dead zone is 224 x 246.
+- Menus: mouse and right stick move one shared cursor; the mouse takes over only when it moves
+  (the stick's cursor used to snap back to the mouse position).
+- Focus loss parks the pointer at the centre (it used to stay where the mouse left it, and the
+  game kept turning or kept a menu item selected).
+- With direct aim (below, the default since 2026-11-11) the pointer model above is used only
+  with `WRC_DIRECT_AIM=0`.
+
+## Direct aim (default on since 2026-11-11; `WRC_DIRECT_AIM=0` turns it off)
+
+PC shooter aiming: the crosshair stays in the centre and the mouse turns the view directly
+(yaw and pitch from the mouse counts, no dead zone, no turn speed). Menus are unchanged.
+Live run directaim-live (2026-11-10/11, 10 minutes in 03_01): "feels right", so it is the
+default for runs with real input devices. Headless runs keep the pointer model unless
+`WRC_DIRECT_AIM=1` (pad scripts that turn with `px` / `py` keep working).
+
+- `WRC_MOUSE_SENS=<factor>` scales it; the base is `WRC_AIM_DEG` = 0.04 degrees per mouse count
+  (about Source sensitivity 1.8). `WRC_AIM_MAX_PITCH` (default 75) limits looking up / down.
+  The right stick turns at up to 80 degrees/s (yaw) and 48 degrees/s (pitch) in this mode.
+- How the game aims (found with a native-call trace and MEM1 diffs, runs aimtrace / aimdump /
+  aimpitch2): the player is a strat (script object) running the engine's own script VM. Once per
+  frame it calls the strat native `ass_WiiGetPointerPos` (0x800FB478, native table entry
+  0x80562050), works out its aim from the pointer, then calls `ass_ForceCameraUpdate`
+  (0x800826F8), draws the crosshair panel at the pointer and raycasts the shot.
+  - Body yaw: float at strat + 0x244, 4096 per turn; it grows while the pointer is outside the
+    dead zone (Turning Speed). This is the only accumulated angle.
+  - Aim angles: the player's camera strat (pointer at player + 0x268) holds them as its own
+    angles, + 0x240 pitch and + 0x244 yaw (previous-frame copies + 0x2F0 / + 0x320), = body yaw
+    plus the pointer's offset in the view. The game has no pitch of its own: it is recomputed
+    from the pointer every frame, so the view tilts back when the pointer returns to the centre.
+  - Fixed 2026-11-11 (live test: "the mouse no longer aims vertically", run livekeys, level select
+    into 03_02): the first version wrote pitch to player + 0x8B0, which is the camera strat only
+    when the heap puts it right after the player (starting in 03_01). Starting in 03_02 the
+    camera is elsewhere and the write hit an unused player field. Found with MEM1 + MEM2 dumps
+    (`WRC_MEMDUMP_MEM2=1`, run layout0302b); checked in both start levels (runs pitchfix03_02,
+    pitchfix03_01). Overlay `userdata/overlay/level03_02` starts in 03_02.
+- What the runtime does (runtime/input/input.cpp, `hle::ass_WiiGetPointerPos`,
+  `hle::ass_ForceCameraUpdate`, title addresses in tools/recomp/config/RCJP8P/symbols.txt): both
+  natives are replaced by native versions that do what the originals do (their bytes are checked
+  first; on a mismatch direct aim stays off). With direct aim in gameplay, the pointer native
+  returns the centre to the strat that asks (crosshair centred, aim = body), adds the mouse
+  counts since the last frame to that strat's body yaw, and keeps its own pitch, which it writes
+  into the camera strat's pitch before the script runs and again in the camera native (after the script
+  recomputed it, before the camera and the shot read it).
+- Mouse counts are taken once per game frame; counts no strat takes for 0.2 s (cutscene, death)
+  are dropped. Pitch is kept across pause and reset to level when a new player strat appears
+  (level start, respawn) or the game returns to the front-end.
+- Checked headless (runs directaim1-3, scripted `mx` / `my` motion): turn left / right with yaw
+  wrap, look up 35.6 degrees and down 31.6 degrees, pitch kept through pause / resume, clamp at
+  the limit, crosshair at (320, 224) in every shot; without `WRC_DIRECT_AIM` the pointer turning
+  is the same as before (run defaultaim). Not yet checked: shots hitting the crosshair at a
+  steep pitch, target lock (Z), the scope zoom (no FOV scaling of the sensitivity yet),
+  vehicles / turrets if the game has strats that read the pointer differently.
+
+## Pad script (headless / automated runs)
+
+`WRC_PAD_SCRIPT="95:a,100:a,110-112:sy=1,120-121:px=0.3"`: comma-separated items, seconds
+since input start (wall clock):
+- `T:btn` press for 0.15 s, `T1-T2:btn` hold. Buttons: `a b 1 2 plus minus home up down left
+  right c z shake ncshake`, and `e` (the E key: A at a use prompt, else minus).
+- `T1-T2:sx=v` / `sy=v` Nunchuk stick (-1..1), `px=v` / `py=v` pointer (0..1).
+- `T1-T2:mx=v` / `my=v` mouse motion in counts per 10 ms poll (direct aim tests).
+
+Pointer positions in the script and from the mouse are **screen** positions (0..1 of the
+picture). The input layer inverts how the game turns the remote's IR view into its cursor,
+measured on the name keyboard (runs ptr2 / ptr3): cursor = 210 + (p - 0.5) * 1450 px in x and
+191 + (p - 0.5) * 775 px in y on the 640 x 448 picture. Off-camera sensor-bar dots are reported
+as not seen (no cursor). Values far outside 0..1 (e.g. `px=5`) point away from the screen.
+
+Boot timeline (full speed since the renderer readback fix): Nunchuk notice waits for A at
+~10 s, Profile Select ~25 s, name keyboard ~35 s with A presses every 3 s from 10 s.

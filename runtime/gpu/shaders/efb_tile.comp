@@ -1,0 +1,46 @@
+// EFB copy to texture, guest-memory half: encoded texels (efb_encode.comp) -> the GX tiled bytes
+// the CPU path (renderer.cpp write_texture_copy) writes, as rows of blocks packed back to back
+// (the CPU copies each row to dest + row * stride). One invocation per 32-bit output word.
+#version 450
+layout(local_size_x = 64) in;
+layout(binding = 0, r32ui) uniform readonly uimage2D enc;
+layout(std430, binding = 1) writeonly buffer Out { uint words[]; };
+layout(push_constant) uniform P {
+  ivec4 a;  // texture w, h, bits per texel (4 / 8 / 16 / 32), words per row of blocks
+  ivec4 b;  // rows of blocks, output offset in words
+} p;
+
+uint texel(int x, int y) { return imageLoad(enc, ivec2(min(x, p.a.x - 1), min(y, p.a.y - 1))).r; }
+
+uint byte_at(int row, int ob) {
+  int bits = p.a.z;
+  int bsize = bits == 32 ? 64 : 32;
+  int bx = ob / bsize, q = ob % bsize;
+  if (bits == 4) {  // 8x8, two texels per byte, high nibble first
+    int i = 2 * q;
+    int x = bx * 8 + i % 8, y = row * 8 + i / 8;
+    return (texel(x, y) & 15u) << 4 | (texel(x + 1, y) & 15u);
+  }
+  if (bits == 8) {  // 8x4
+    return texel(bx * 8 + q % 8, row * 4 + q / 8) & 255u;
+  }
+  if (bits == 16) {  // 4x4, big-endian
+    int i = q / 2;
+    uint e = texel(bx * 4 + i % 4, row * 4 + i / 4);
+    return (q & 1) == 0 ? (e >> 8) & 255u : e & 255u;
+  }
+  // RGBA8: 4x4, 32 bytes of AR pairs, then 32 bytes of GB pairs; e = A R G B
+  int h = q / 32, r = q % 32, i = r / 2;
+  uint e = texel(bx * 4 + i % 4, row * 4 + i / 4);
+  uint shift = h == 0 ? ((r & 1) == 0 ? 24u : 16u) : ((r & 1) == 0 ? 8u : 0u);
+  return (e >> shift) & 255u;
+}
+
+void main() {
+  int wi = int(gl_GlobalInvocationID.x);
+  int per_row = p.a.w;
+  if (wi >= per_row * p.b.x) return;
+  int row = wi / per_row, ob = (wi % per_row) * 4;
+  uint w = byte_at(row, ob) | byte_at(row, ob + 1) << 8 | byte_at(row, ob + 2) << 16 | byte_at(row, ob + 3) << 24;
+  words[p.b.y + wi] = w;
+}

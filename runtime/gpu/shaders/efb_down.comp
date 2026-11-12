@@ -1,0 +1,24 @@
+// Internal resolution above 1x (renderer.cpp WRC_RES_SCALE): the scaled EFB region -> the
+// native-size EFB the copies the CPU reads are made from (XFB in guest memory, texture copies
+// in guest memory). Each native pixel is the rounded mean of its s x s scaled pixels, in 8-bit
+// steps like the EFB itself.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform readonly image2D efb;     // scaled
+layout(binding = 1, rgba8) uniform writeonly image2D dst;    // native
+layout(push_constant) uniform P {
+  ivec4 r;  // native x, y, w, h of the region
+  ivec4 s;  // scale, unused
+} p;
+
+void main() {
+  ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+  if (t.x >= p.r.z || t.y >= p.r.w) return;
+  ivec2 n = p.r.xy + t;
+  int s = p.s.x;
+  ivec4 sum = ivec4(0);
+  for (int y = 0; y < s; ++y)
+    for (int x = 0; x < s; ++x) sum += ivec4(round(imageLoad(efb, n * s + ivec2(x, y)) * 255.0));
+  int k = s * s;
+  imageStore(dst, n, vec4((sum + k / 2) / k) / 255.0);
+}

@@ -1,0 +1,7 @@
+# Accepted differences between recompiled results and Dolphin (interpreter), with the reason.
+# Format: <instruction text> | key=hex input values that identify the vector
+#
+# ps1 lane holds a double denormal (impossible on hardware, where ps1 is single precision; our
+# test loads it with ps_merge). Exact a*c+b is just above a single tie (2^-150 + tiny): we round
+# once (2^-149); Dolphin rounds to double first, then ties to even (0).
+ps_madd f4,f1,f2,f3 | f1=47effffff8000000 g1=0000000000000001 f2=0000000000000001 g2=47effffff8000000 f3=0000000000000000 g3=3690000000000000

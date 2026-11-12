@@ -1,0 +1,20 @@
+// Internal resolution above 1x: the scaled depth buffer region -> native-size float depth for
+// depth EFB copies (read by the CPU: the scope's autofocus, the depth-of-field mask). Depth is not
+// averaged (an edge would give a depth no surface has): each native pixel takes the scaled pixel
+// at the centre of its s x s block.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D depth;               // scaled, D32
+layout(binding = 1, r32f) uniform writeonly image2D dst;   // native
+layout(push_constant) uniform P {
+  ivec4 r;  // native x, y, w, h of the region
+  ivec4 s;  // scale, unused
+} p;
+
+void main() {
+  ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+  if (t.x >= p.r.z || t.y >= p.r.w) return;
+  ivec2 n = p.r.xy + t;
+  int s = p.s.x;
+  imageStore(dst, n, vec4(texelFetch(depth, n * s + ivec2(s / 2), 0).r));
+}

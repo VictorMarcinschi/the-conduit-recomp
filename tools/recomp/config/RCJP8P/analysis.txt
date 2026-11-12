@@ -1,0 +1,20 @@
+# Static-analysis overrides for RCJP8P (addresses only).
+#   data <start> <end> <name>      bytes inside a text section that are data, not code
+#   function <addr> <reason>       force a function start
+#   notfunction <addr> <reason>    reject a weak start (data value that looks like a code address)
+
+# .init: MetroTRK's exception vector table (copied to low memory by TRK, never run in place;
+# the runtime replaces MetroTRK) and the CodeWarrior runtime's section tables read by __start.
+data 0x800044C0 0x800063F4 gTRKInterruptVectorTable
+data 0x80006420 0x800064A4 _rom_copy_info
+data 0x800064A4 0x800064E0 _bss_init_info
+
+# End-of-template labels: OS code copies [start, label) to the low-memory vectors. The label is
+# the copy bound, not an entry (a nop after the template's rfi).
+notfunction 0x8013C38C OSExceptionVector end (OSExceptionInit copies it to the exception vectors)
+notfunction 0x80144B7C __OSInitSystemCall template end (copied to 0x80000C00)
+
+# Entries reached only through vectors that are data here (copied / patched at run time).
+function 0x8013C390 OSDefaultExceptionHandler (jumped to from the patched exception vectors)
+function 0x801874D4 TRKExceptionHandler (MetroTRK vector table, classified as data above)
+function 0x80187634 TRKInterruptHandlerEnableInterrupts (MetroTRK vector table)
