@@ -1,0 +1,110 @@
+The Conduit for Windows - installation
+=====================================
+
+A native Windows build of The Conduit (Wii, 2009), made by statically recompiling the game's own code. You build
+it on your PC from your own copy of the game. This package contains no part of the game: no game files, no keys
+and nothing made from them. It never decrypts anything and downloads or uploads nothing. Keep it that way: never
+share your game files, your build or your saves.
+
+
+WHAT YOU NEED
+-------------
+
+1. Your own The Conduit disc, European (PAL) version RCJP8P, dumped from your own Wii (for example with CleanRip).
+   Expected image: 4,699,979,776 bytes, SHA-1 4243b17e94438fb45eb3a940ee5b5b444cc96c8d.
+
+2. The game's DATA partition, extracted from that image (once, with Dolphin; this package never decrypts):
+     Dolphin:      add the folder with the image to the game list, right-click The Conduit > Properties >
+                   Filesystem, right-click "Data Partition" > Extract Entire Partition..., and choose a folder.
+     DolphinTool:  DolphinTool.exe extract -g -i "<your image>.iso" -o "<a folder>"
+   The folder then holds sys\ and files\ (an extra DATA\ folder level is fine). About 2.5 GB.
+
+3. A Windows 10 or 11 PC (64-bit) with:
+     - a processor with AVX2 and FMA (Intel Haswell / AMD Ryzen or newer),
+     - a Vulkan 1.3 graphics card with a current driver (ray-traced extras need ray queries: RTX / RX 6000 or newer),
+     - about 5 GB of free disk space (game files 2.5 GB, the build 1.5 GB).
+
+4. Build tools (the setup checks them and says what is missing):
+     - Visual Studio 2022 or newer (Community is free) with the workload "Desktop development with C++" and,
+       under Individual components, "C++ Clang tools for Windows" and "C++ CMake tools for Windows",
+     - the Vulkan SDK 1.3 or newer (free, https://vulkan.lunarg.com/sdk/home#windows; default components),
+     - Python 3.12 is optional: only the project's developer tools use it.
+
+
+INSTALLING
+----------
+
+1. Unpack this package into a folder of its own, for example D:\Games\The Conduit (a short path without
+   special characters is best; no administrator rights are needed).
+
+2. Start setup.exe. The wizard:
+     - checks this PC and the build tools (buttons open the Visual Studio Installer or the Vulkan SDK page),
+     - asks for your extracted game files: copied into gamedata\extracted, or read where they are,
+     - lets you choose the PC additions (all on by default: 60 fps, resolution fit to your display,
+       fullscreen, ray-traced ambient occlusion, bounce light and shadows),
+     - checks every game file (size and SHA-1), recompiles the game's code and builds the game
+       (5 to 15 minutes in all; the PC stays usable),
+     - offers shortcuts on the desktop and in the Start menu (with the emblem from your disc's banner) and
+       an entry in Settings > Apps.
+   If anything stops it, the wizard says what to do; Retry continues where it stopped.
+
+   Without the wizard: setup.cmd -GameFolder "<your extracted folder>" does the same in a console
+   (add -InPlace to read the files where they are).
+
+
+PLAYING
+-------
+
+Start "The Conduit" from the desktop or the Start menu (or play.cmd in this folder).
+
+Keyboard and mouse (the crosshair stays centred; the mouse turns the view):
+    W A S D            move                       Space / Enter      jump, confirm
+    mouse              aim, turn                  left mouse         shoot (menus: select)
+    right mouse        zoom / scope (menus: back) Ctrl               crouch
+    R                  reload / pick up           E                  pick up (ammo crates: Enter)
+    Q                  next weapon                4                  next grenade
+    G                  throw a grenade            middle mouse       melee
+    Shift              the ASE                    1                  target lock
+    Alt                spin 180                   Esc                pause / back
+    Tab                score (multiplayer)
+An Xbox controller works too: left stick move, right stick aim, right trigger shoot, A jump.
+
+Window keys:
+    F11, Alt+Enter     window / fullscreen
+    F1                 show or hide the mouse pointer
+    F6 / F7 / F8       ray-traced ambient occlusion / bounce light / shadows on or off
+
+PC additions: the game starts with 60 fps, a resolution fit to your display, fullscreen and the ray-traced
+extras on. Each can be turned off in the wizard, or by a line in play.cmd (README.md lists the WRC_* switches):
+    set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_RT_AO=0   set WRC_RT_GI=0
+    set WRC_RT_SHADOWS=0   or all at once:  set WRC_PC_DEFAULTS=0
+(the shortcuts then have to start play.cmd: run setup.exe again and untick the additions there).
+
+Online play (Nintendo WFC), Wii Speak and WiiConnect24 are not available.
+
+
+YOUR DATA
+---------
+
+    userdata\            your saves and the game's settings (the Wii NAND: nand\title\00010000\52434a50)
+    gamedata\extracted\  your game files (if you chose to copy them)
+    gamedata\            also the setup logs, the shortcut icon and the install record
+    build\, generated\   the built game and the recompiled code: made from your game, never share them
+
+
+UNINSTALLING
+------------
+
+Settings > Apps > "The Conduit for Windows" > Uninstall, the "Uninstall The Conduit" shortcut in the Start menu,
+or setup.exe --uninstall. It removes the program, its build, the shortcuts and the Settings > Apps entry, and asks
+first: your saves and your game files are kept unless you untick them (deleting the saves asks once more). Game
+files you used in place elsewhere are never touched.
+
+
+TROUBLESHOOTING
+---------------
+
+- "the Vulkan SDK was not found": install it (see WHAT YOU NEED), then press Retry.
+- "... do not match the PAL disc": extract the DATA partition again; only the unmodified European disc works.
+- The build runs out of memory: Back, fewer parallel compiles on the options page, Retry.
+- The setup log is in gamedata\setup_<date>.log (the wizard's own log next to it).

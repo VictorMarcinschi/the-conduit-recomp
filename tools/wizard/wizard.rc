@@ -1,0 +1,185 @@
+// Installation wizard pages (tools/wizard/wizard.cpp). Our own layout; no game data. Aero wizard page
+// size and style.
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+
+#define PAGE_STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_DISABLED | WS_CAPTION
+#define PAGE_W 340
+#define PAGE_H 218
+
+IDD_WELCOME DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Welcome"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_WELCOME_TEXT, 0, 0, 340, 200
+    LTEXT           "", IDC_VERSION, 0, 206, 340, 10
+END
+
+IDD_PREREQ DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Prerequisites"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_PRE_SUMMARY, 0, 0, 340, 18
+    LISTBOX         IDC_PRE_LIST, 0, 20, 340, 172, LBS_OWNERDRAWVARIABLE | LBS_NOINTEGRALHEIGHT | LBS_NOSEL | WS_VSCROLL | WS_BORDER
+    PUSHBUTTON      "&Re-check", IDC_PRE_RECHECK, 0, 200, 64, 14
+    PUSHBUTTON      "Add the &Visual Studio parts...", IDC_PRE_VS, 70, 200, 124, 14
+    PUSHBUTTON      "Get the Vul&kan SDK...", IDC_PRE_VULKAN, 200, 200, 96, 14
+END
+
+IDD_GAME DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Game files"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_GAME_INTRO, 0, 0, 340, 28
+    CONTROL         "The game files already in this folder", IDC_SRC_EXTRACTED, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 0, 32, 340, 10
+    LTEXT           "", IDC_SRC_EXTRACTED_P, 12, 43, 328, 10
+    CONTROL         "&Copy my extracted game files into this folder (2.5 GB), from:", IDC_SRC_COPY, "Button", BS_AUTORADIOBUTTON, 0, 58, 340, 10
+    CONTROL         "&Use my extracted game files where they are (that folder must then stay), in:", IDC_SRC_INPLACE, "Button", BS_AUTORADIOBUTTON, 0, 70, 340, 10
+    EDITTEXT        IDC_FOLDER, 12, 84, 264, 13, ES_AUTOHSCROLL | WS_GROUP
+    PUSHBUTTON      "Browse...", IDC_FOLDER_BROWSE, 282, 83, 58, 14
+    LTEXT           "", IDC_GAME_STATUS, 0, 104, 340, 42
+    LTEXT           "", IDC_GAME_HOWTO, 0, 150, 340, 66
+END
+
+IDD_OPTIONS DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Options"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    GROUPBOX        "Your saves and settings", -1, 0, 0, 340, 44
+    EDITTEXT        IDC_USERDIR, 8, 12, 262, 13, ES_AUTOHSCROLL
+    PUSHBUTTON      "Browse...", IDC_USERDIR_BROWSE, 276, 11, 56, 14
+    LTEXT           "The game's emulated NAND: saves and its own settings. The folder is created if needed.", -1, 8, 29, 324, 10
+    GROUPBOX        "Building", -1, 0, 48, 340, 34
+    LTEXT           "Parallel compiles:", -1, 8, 62, 64, 10
+    EDITTEXT        IDC_JOBS, 74, 60, 30, 13, ES_NUMBER
+    CONTROL         "", IDC_JOBS_SPIN, UPDOWN_CLASS, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 104, 60, 10, 13
+    LTEXT           "", IDC_JOBS_NOTE, 118, 59, 214, 20
+    GROUPBOX        "PC additions (as ticked here: the game's own PC defaults)", -1, 0, 86, 340, 132
+    CONTROL         "&60 frames per second (the engine's own 60 fps mode)", IDC_FPS60, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 99, 324, 10
+    LTEXT           "Resolution:", -1, 8, 115, 46, 10
+    COMBOBOX        IDC_RES, 56, 113, 200, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "&Fullscreen (F11 or Alt+Enter switches any time)", IDC_FULLSCREEN, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 131, 324, 10
+    CONTROL         "Ray-traced &ambient occlusion (F6 switches it in the game)", IDC_RT_AO, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 144, 324, 10
+    CONTROL         "Ray-traced &bounce light (F7)", IDC_RT_GI, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 157, 324, 10
+    CONTROL         "Ray-traced &shadows of the game's own lights (F8)", IDC_RT_SHADOWS, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 8, 170, 324, 10
+    LTEXT           "", IDC_OPT_NOTE, 8, 184, 324, 30
+END
+
+IDD_SUMMARY DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Summary"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "The setup will do the following. Press Install to start; you can stop it at any time.", -1, 0, 0, 340, 10
+    EDITTEXT        IDC_SUMMARY, 0, 14, 340, 204, ES_MULTILINE | ES_READONLY | WS_VSCROLL
+END
+
+IDD_PROGRESS DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Progress"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LISTBOX         IDC_STEPS, 0, 0, 120, 100, LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOSEL
+    LTEXT           "", IDC_CUR_TITLE, 128, 0, 212, 10
+    LTEXT           "", IDC_CUR_DESC, 128, 12, 212, 32
+    CONTROL         "", IDC_BAR, PROGRESS_CLASS, 0, 128, 47, 212, 9
+    LTEXT           "", IDC_CUR_STATUS, 128, 60, 212, 10
+    LTEXT           "", IDC_ELAPSED, 128, 72, 212, 26
+    EDITTEXT        IDC_TERM, 0, 104, 340, 114, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_HSCROLL | ES_AUTOVSCROLL | ES_AUTOHSCROLL
+END
+
+IDD_READY DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Ready"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_READY_TEXT, 0, 0, 340, 30
+    CONTROL         "Create a shortcut on the &desktop", IDC_SC_DESKTOP, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 0, 36, 340, 10
+    CONTROL         "Create a shortcut in the &Start menu", IDC_SC_START, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 0, 50, 340, 10
+    CONTROL         "Add an entry to Settings > &Apps (to uninstall it from there)", IDC_SC_REGISTER, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 0, 64, 340, 10
+    CONTROL         "Start the &game now", IDC_START_GAME, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 0, 78, 340, 10
+    LTEXT           "", IDC_READY_TIPS, 0, 94, 340, 98
+    CONTROL         "", IDC_READY_LINKS, "SysLink", WS_TABSTOP, 0, 196, 340, 12
+END
+
+IDD_STOP DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Stopped"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_STOP_INTRO, 0, 0, 340, 18
+    EDITTEXT        IDC_STOP_TEXT, 0, 20, 340, 136, ES_MULTILINE | ES_READONLY | WS_VSCROLL
+    LTEXT           "", IDC_STOP_NOTE, 0, 162, 340, 30
+    CONTROL         "", IDC_STOP_LINKS, "SysLink", WS_TABSTOP, 0, 198, 340, 12
+END
+
+IDD_UN_WELCOME DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Uninstall"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_UN_TEXT, 0, 0, 340, 152
+    LTEXT           "", IDC_UN_STATUS, 0, 156, 340, 28
+    PUSHBUTTON      "&Re-check", IDC_UN_RECHECK, 0, 186, 64, 14
+    LTEXT           "", IDC_VERSION, 0, 206, 340, 10
+END
+
+IDD_UN_KEEP DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Keep"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_UN_KEEP_INTRO, 0, 0, 340, 28
+    CONTROL         "", IDC_UN_KEEP_SAVES, "Button", BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP, 0, 34, 270, 10
+    RTEXT           "", IDC_UN_SIZE_SAVES, 276, 34, 64, 10
+    LTEXT           "", IDC_UN_NOTE_SAVES, 12, 45, 328, 26
+    CONTROL         "", IDC_UN_KEEP_GAME, "Button", BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP, 0, 78, 270, 10
+    RTEXT           "", IDC_UN_SIZE_GAME, 276, 78, 64, 10
+    LTEXT           "", IDC_UN_NOTE_GAME, 12, 89, 328, 26
+    CONTROL         "", IDC_UN_KEEP_LINKS, "SysLink", WS_TABSTOP, 0, 202, 340, 12
+END
+
+IDD_UN_SUMMARY DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Summary"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "The uninstaller will do the following. Press Uninstall to start.", -1, 0, 0, 340, 10
+    EDITTEXT        IDC_SUMMARY, 0, 14, 340, 204, ES_MULTILINE | ES_READONLY | WS_VSCROLL
+END
+
+IDD_UN_DONE DIALOGEX 0, 0, PAGE_W, PAGE_H
+STYLE PAGE_STYLE
+CAPTION "Done"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT           "", IDC_UN_DONE_TEXT, 0, 0, 340, 190
+    CONTROL         "", IDC_UN_DONE_LINKS, "SysLink", WS_TABSTOP, 0, 198, 340, 12
+END
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "The Conduit for Windows - setup"
+            VALUE "ProductName", "The Conduit for Windows (static recompilation)"
+            VALUE "FileVersion", "1.0"
+            VALUE "OriginalFilename", "setup.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

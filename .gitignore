@@ -26,3 +26,7 @@
 __pycache__/
 *.pyc
 .claude/settings.local.json
+
+# The install-ready package (tools/installer/make_package.ps1) and what an installation writes at the top
+/package/
+/play.cmd

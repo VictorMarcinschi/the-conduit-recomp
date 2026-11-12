@@ -112,6 +112,28 @@ void start_watchdog(double seconds) {
 }
 #endif
 
+// PC defaults for windowed runs (2026-11-12, decided after seeing
+// each live). Only unset variables are filled, so every switch still turns its feature off
+// (WRC_FPS=30, WRC_RES_SCALE=1, WRC_FULLSCREEN=0, WRC_RT_AO / _GI / _SHADOWS=0);
+// WRC_PC_DEFAULTS=0 skips them all (console behaviour). Headless runs keep the console defaults
+// so automated checks and measurements stay comparable with earlier runs.
+void apply_pc_defaults(bool headless) {
+  const char* d = std::getenv("WRC_PC_DEFAULTS");
+  if (headless || (d && *d == '0')) return;
+  static const char* const kDefaults[][2] = {
+      {"WRC_FPS", "60"},       {"WRC_RES_SCALE", "auto"}, {"WRC_FULLSCREEN", "1"},
+      {"WRC_RT_AO", "1"},      {"WRC_RT_GI", "1"},        {"WRC_RT_SHADOWS", "1"},
+  };
+  std::string set;
+  for (const auto& kv : kDefaults) {
+    const char* e = std::getenv(kv[0]);
+    if (e && *e) continue;
+    _putenv_s(kv[0], kv[1]);
+    set += std::string(" ") + kv[0] + "=" + kv[1];
+  }
+  if (!set.empty()) WRC_INFO("PC defaults (WRC_PC_DEFAULTS=0 off):%s", set.c_str());
+}
+
 std::string find_dol(const std::string& root) {
   namespace fs = std::filesystem;
   for (const fs::path p : {fs::path(root) / "sys" / "main.dol", fs::path(root) / "DATA" / "sys" / "main.dol"})
@@ -126,6 +148,7 @@ int main(int argc, char** argv) {
   WRC_INFO("The Conduit (RCJP8P) static recompilation");
   WRC_INFO("gamedata=%s user=%s headless=%d seconds=%.1f vulkan=%d generated=%d", opt.gamedata.c_str(),
            opt.userdata.c_str(), opt.headless, opt.seconds, WRC_HAVE_VULKAN, WRC_HAVE_GENERATED);
+  apply_pc_defaults(opt.headless);
 #if !WRC_HAVE_GENERATED
   WRC_WARN("no generated guest code linked (run the recompiler on the extracted main.dol first)");
   return 0;

@@ -207,3 +207,17 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   53-60, all three 51). Visible run visrtsh1 (4K / 60 fullscreen, all three on): looked good,
   median 59.6 fps, lowest 5-second interval 54.8; stays opt-in. The scene and normals are the base for
   ray-traced shadows / reflections / bounce light (limits listed in the doc).
+- 2026-11-12: **PC additions are the defaults** (decided after seeing each live). Windowed
+  runs fill unset switches with 60 fps, `WRC_RES_SCALE=auto` (the monitor's height: 2160 -> 5x),
+  borderless fullscreen and the ray-traced AO / bounce light / shadows; each switch still turns its
+  feature off, `WRC_PC_DEFAULTS=0` skips them all (launcher/main.cpp `apply_pc_defaults`). Headless
+  runs keep the console defaults so automated checks stay comparable. Mouse look / direct aim were
+  already default. Next: packaging a distribution (installer / uninstaller) in its own session.
+- 2026-11-12: **Packaging: setup.exe wizard + uninstaller** (docs/PACKAGING.md), an existing
+  wizard design adapted. `tools\installer\make_package.ps1` -> `package\The Conduit\` (151 files, 1.9 MB, zip 0.7 MB, git
+  archive HEAD, Wii refusal list, -SelfTest). Engine setup.ps1: 6 steps (VS + Vulkan SDK + wrc_recomp, the user's
+  DATA partition copied / in place with all 357 files SHA-1 checked, recompile, Release build, icon from the
+  disc's opening.bnr); uninstall keeps saves and game files unless unticked, HKCU Settings > Apps entry. Automated
+  dry run passed (install 2.5 min at -j 3, headless boot 30 fps, both uninstall modes). Defender flagged one build
+  as Trojan:Win32/Bearfoos.A!ml after a ping/rd self-delete chain (removed; none since); signing / MS
+  submission not decided. Live test of the wizard by hand pending (docs/LIVE_TESTS.md).

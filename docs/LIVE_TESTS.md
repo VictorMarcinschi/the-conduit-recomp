@@ -5,6 +5,26 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
+- **Installation wizard and uninstaller by hand** (2026-11-12, docs/PACKAGING.md). Build the package
+  (`powershell -ExecutionPolicy Bypass -File tools\installer\make_package.ps1`), copy
+  `package\The Conduit` to a new folder (for example `D:\Games\The Conduit`) and double-click
+  `setup.exe`. Go through it as a user would: the prerequisites page (all green here), the game files
+  page (point "Copy" or "Use where they are" at an extracted DATA folder; the status line should
+  say main.dol verified), the options page (leave all ticked = the PC defaults), Install, then on the
+  Ready page leave the desktop / Start-menu / Settings > Apps boxes ticked. Check: the desktop
+  shortcut shows the ASE emblem from the disc's banner and starts the game fullscreen at 60 fps
+  (a visible run: your call); "The Conduit for Windows" is in Settings > Apps. Then uninstall from
+  Settings > Apps: both keep boxes ticked by default; untick the saves and see the "cannot be
+  undone" question; the folder should keep only `userdata` / `gamedata\extracted` and
+  README-kept.txt (or vanish with nothing kept), shortcuts and the Apps entry gone. Report anything
+  unclear in the texts, clipped at your DPI, or a step that took much longer than the page says.
+  Status: open (automated dry run passed, see docs/PACKAGING.md "Verification").
+
+- **PC defaults** (2026-11-12). `tools\boot_visible.ps1` with no `WRC_*` variables set now
+  starts fullscreen at the monitor's resolution, 60 fps, with the ray-traced AO / bounce light /
+  shadows on (log line `PC defaults (WRC_PC_DEFAULTS=0 off): ...`). Check it looks like the
+  earlier 4K / 60 runs; `WRC_PC_DEFAULTS=0` gives the console behaviour back. Status: open.
+
 - **Ray-traced ambient occlusion** (2026-11-12, opt-in). `$env:WRC_RT_AO='1'` (plus the usual
   `WRC_RES_SCALE=4k`, `WRC_FPS=60`, `WRC_FULLSCREEN=1`), then `tools\boot_visible.ps1`. **F6**
   switches it off / on in place. Expected: soft darkening where surfaces meet (pipes on walls,

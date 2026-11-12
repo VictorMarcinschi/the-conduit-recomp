@@ -45,7 +45,7 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   game reads back on the CPU stay at native size so gameplay logic is unchanged.
 - **Window and fullscreen:** resizable window, borderless fullscreen with F11 / Alt+Enter
   (`WRC_FULLSCREEN=1`), Vulkan swapchain presentation.
-- **Optional ray tracing** on top of the original look (all off by default, each with a hotkey to
+- **Optional ray tracing** on top of the original look (on by default in windowed runs, each with a hotkey to
   compare live):
   - ambient occlusion (`WRC_RT_AO=1`, **F6**),
   - one-bounce indirect light that picks up the colour of nearby surfaces (`WRC_RT_GI=1`, **F7**),
@@ -79,6 +79,15 @@ ambient occlusion on (`WRC_RT_AO=1`).*
 - **Build tools:** Visual Studio 2022 or newer with the C++ workload and its clang-cl / CMake /
   Ninja components, the [Vulkan SDK](https://vulkan.lunarg.com/) 1.3 or newer (for the headers,
   loader and `glslangValidator`), and Python 3.12.
+
+## Installing with the wizard
+
+`tools\installer\make_package.ps1` builds an install-ready package (`package\The Conduit\`, no game
+data in it) with `setup.exe`: a Windows wizard that checks the prerequisites below, takes your
+extracted DATA partition, verifies every file, recompiles and builds the game, and creates
+shortcuts and a Settings > Apps entry; `setup.exe --uninstall` removes it again and keeps your saves
+and game files unless you untick them. Details: [docs/PACKAGING.md](docs/PACKAGING.md); the user's
+guide is `tools/installer/INSTALL.txt`. The manual steps follow.
 
 ## Building
 
@@ -158,22 +167,24 @@ It reads the game from `gamedata\extracted` (`--gamedata DIR` for another place)
 `userdata\nand\title\00010000\52434a50\`. Click into the window to capture the mouse; F1 shows the
 Windows cursor again.
 
-PC options are environment variables, all off by default. For example, 4K at 60 fps in borderless
-fullscreen with all ray-traced effects (PowerShell):
+In a window the PC additions are on by default: 60 fps, internal resolution matching the monitor,
+borderless fullscreen and all ray-traced effects. Headless runs keep the console behaviour. Each
+feature is an environment variable that turns it off or changes it; `WRC_PC_DEFAULTS=0` gives the
+console behaviour back. For example, 1440p and no ray tracing (PowerShell):
 
 ```powershell
-$env:WRC_RES_SCALE='4k'; $env:WRC_FPS='60'; $env:WRC_FULLSCREEN='1'
-$env:WRC_RT_AO='1'; $env:WRC_RT_GI='1'; $env:WRC_RT_SHADOWS='1'
+$env:WRC_RES_SCALE='1440p'; $env:WRC_RT_AO='0'; $env:WRC_RT_GI='0'; $env:WRC_RT_SHADOWS='0'
 build\release\conduit.exe
 ```
 
 | Variable | Effect |
 |---|---|
-| `WRC_FPS=60` | The engine's own 60 fps mode |
-| `WRC_RES_SCALE=n\|720p\|1080p\|1440p\|4k` | Internal resolution (factor 1-8) |
-| `WRC_FULLSCREEN=1` | Start in borderless fullscreen (F11 / Alt+Enter toggles) |
+| `WRC_PC_DEFAULTS=0` | Console defaults (30 fps, native resolution, window, no ray tracing) |
+| `WRC_FPS=30\|60` | The engine's 30 or 60 fps mode |
+| `WRC_RES_SCALE=auto\|n\|720p\|1080p\|1440p\|4k` | Internal resolution (`auto` follows the monitor; factor 1-8) |
+| `WRC_FULLSCREEN=0\|1` | Start windowed or in borderless fullscreen (F11 / Alt+Enter toggles) |
 | `WRC_PRESENT=gdi\|vulkan` | Presentation path (Vulkan swapchain by default when scaled) |
-| `WRC_RT_AO=1`, `WRC_RT_GI=1`, `WRC_RT_SHADOWS=1` | Ray-traced AO / bounce light / local-light shadows (F6 / F7 / F8) |
+| `WRC_RT_AO`, `WRC_RT_GI`, `WRC_RT_SHADOWS` `=0\|1` | Ray-traced AO / bounce light / local-light shadows (F6 / F7 / F8) |
 | `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |
 

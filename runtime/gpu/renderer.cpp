@@ -2195,7 +2195,13 @@ bool renderer_init(std::string* err) {
     std::string sv = e;
     for (auto& ch : sv) ch = char(std::tolower(uint8_t(ch)));
     uint32_t sc = 1;
-    if (sv == "4k" || sv == "2160p" || sv == "2160") sc = 5;
+    if (sv == "auto") {  // the primary monitor's height in real pixels (2160 -> 5x, 1440 -> 4x, 1080 -> 3x)
+      DEVMODEW dm{};
+      dm.dmSize = sizeof(dm);
+      uint32_t h = EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) ? dm.dmPelsHeight : 1080;
+      sc = (h + 447) / 448;
+      log_write(LogLevel::Info, "renderer: WRC_RES_SCALE=auto: display %u lines -> %ux", h, std::clamp(sc, 1u, 8u));
+    } else if (sv == "4k" || sv == "2160p" || sv == "2160") sc = 5;
     else if (sv.size() > 1 && sv.back() == 'p') sc = (uint32_t(std::atoi(sv.c_str())) + 447) / 448;
     else sc = uint32_t(std::atoi(sv.c_str()));
     v.scale = std::clamp(sc, 1u, 8u);
