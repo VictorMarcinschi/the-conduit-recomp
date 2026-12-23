@@ -23,6 +23,11 @@ writes UTF-8 and adds marker lines to the normal output (docs/PACKAGING.md "Mark
   ##LOG <path>  ##STEP <n>/<total> <title>  ##PROGRESS <done>/<total> | ##PROGRESS -  (busy, no count)
   ##STOP <what>  ##STOP+ <more text>   (exit 1)
   ##RESULT exe|args|workdir|icon|target|targetargs <value>   ##DONE   (exit 0)
+-Launcher: run as RecompLauncher's setup step (TheConduit.exe --prepare, recomplauncher.json; docs/PACKAGING.md
+"RecompLauncher"). The wizard's engine without a window and without shortcuts, printing "progress <0..1> <text>"
+lines instead of the marker lines, the reason last when it stops, "wrong-input game <reason>" when the game files
+are wrong, and "progress 1 Already built" (exit 0) when this release was built before from the same files. Saves
+go to %RECOMPLAUNCHER_DATA%\user when that is set.
 The setup records what it creates in gamedata\install_manifest.ini (the uninstaller removes only what is listed
 there; tools\installer\uninstall.ps1).
 #>
@@ -31,9 +36,14 @@ param(
     [string]$UserDir = 'userdata', [int]$Jobs = 0,
     [switch]$NoShortcut, [switch]$NonInteractive, [switch]$SkipBuild,
     [string]$PcOff = '', [string]$ResScale = 'auto',
-    [switch]$Wizard
+    [switch]$Wizard, [switch]$Launcher
 )
 $ErrorActionPreference = 'Stop'
+if ($Launcher) {  # RecompLauncher's setup step: the wizard's engine, no window, no shortcuts
+    $Wizard = $true
+    $NoShortcut = $true
+    if ($env:RECOMPLAUNCHER_DATA -and $UserDir -eq 'userdata') { $UserDir = Join-Path $env:RECOMPLAUNCHER_DATA 'user' }
+}
 if ($Wizard) {
     $NonInteractive = $true
     try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
@@ -57,7 +67,24 @@ function Say([string]$m) { Write-Host $m }
 function Note([string]$m) { Write-Host $m -ForegroundColor Gray }
 function Todo([string]$m) { Write-Host $m -ForegroundColor Yellow }
 # marker lines for the wizard (-Wizard only; one line each, the wizard hides them from its terminal view)
-function Mark([string]$m) { if ($Wizard) { Write-Host "##$m" } }
+function Mark([string]$m) {
+    if ($Launcher) { Launcher-Line $m; return }
+    if ($Wizard) { Write-Host "##$m" }
+}
+# RecompLauncher's protocol (docs/PACKAGING.md "RecompLauncher"): "progress <0..1> <text>", one per step and percent
+$script:StepN = 0; $script:StepTitle = ''
+function Launcher-Progress([double]$f, [string]$text) {
+    Write-Host ("progress {0} {1}" -f $f.ToString('0.000', [Globalization.CultureInfo]::InvariantCulture), $text)
+}
+function Launcher-Line([string]$m) {
+    if ($m -match '^STEP (\d+)/(\d+) (.*)$') {
+        $script:StepN = [int]$Matches[1]; $script:StepTitle = $Matches[3]
+        Launcher-Progress (($script:StepN - 1) / $Steps) $script:StepTitle
+    } elseif ($m -match '^PROGRESS (\d+)/(\d+)$' -and [double]$Matches[2] -gt 0) {
+        Launcher-Progress ((($script:StepN - 1) + [double]$Matches[1] / [double]$Matches[2]) / $Steps) $script:StepTitle
+    } elseif ($m -eq 'DONE') { Launcher-Progress 1 'Ready to play' }
+}
+function Again { if ($Launcher) { 'press Set Up again' } elseif ($Wizard) { 'press Retry' } else { 'run setup.cmd again' } }
 $script:LastPct = -1
 function Progress([double]$done, [double]$total) {  # at most one marker per percent
     if (-not $Wizard -or $total -le 0) { return }
@@ -73,6 +100,12 @@ function Step([int]$n, [string]$title, [string]$what) {
 }
 function Fail([string]$m) {
     Write-Host ''
+    if ($Launcher) {
+        Write-Host "Nothing is lost: fix the problem and press Set Up again. Finished steps are skipped. Full log: $LogFile"
+        Write-Host "SETUP STOPPED: $m"
+        try { Stop-Transcript | Out-Null } catch {}
+        exit 1
+    }
     if ($Wizard) {
         $lines = @($m -split "`r?`n")
         Mark "STOP $($lines[0])"
@@ -85,6 +118,11 @@ function Fail([string]$m) {
     Write-Host "The full setup log is in $LogFile"
     try { Stop-Transcript | Out-Null } catch {}
     exit 1
+}
+# the player's game files are wrong: RecompLauncher asks for them again (wrong-input), then the usual stop
+function Fail-Input([string]$m) {
+    if ($Launcher) { Write-Host ("wrong-input game {0}" -f (($m -split "`r?`n")[0])) }
+    Fail $m
 }
 # runs a program, shows its output and turns progress it prints into ##PROGRESS markers.
 # $Pattern: regex with a 'd' group (done) and a 't' group (total).
@@ -299,6 +337,23 @@ function Test-GameId([string]$root) {
     return [Text.Encoding]::ASCII.GetString($b)
 }
 
+# built for this release from these game files before? (RecompLauncher runs the setup step after every new release;
+# with no game folder given, a finished build of the same release and the same verified files is kept as it is)
+$ReleaseStamp = Join-Path $BuildDir 'wrc_release_stamp.txt'
+$VersionFile = Join-Path $Repo 'VERSION.txt'
+$VerifiedFile = Join-Path $Gamedata 'setup_verified.txt'
+function Release-Stamp {
+    $v = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -LiteralPath $VersionFile -Raw).Trim() } else { 'source tree' }
+    $g = if (Test-Path -LiteralPath $VerifiedFile) { (Get-Content -LiteralPath $VerifiedFile -Raw).Trim() } else { '' }
+    return "$v`n$g"
+}
+if ($Launcher -and -not $GameFolder -and (Test-Path -LiteralPath $Exe) -and (Test-Path -LiteralPath $ReleaseStamp) -and
+    (Test-Path -LiteralPath $VerifiedFile) -and ((Get-Content -LiteralPath $ReleaseStamp -Raw).Trim() -eq (Release-Stamp))) {
+    Launcher-Progress 1 'Already built'
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 0
+}
+
 # =====================================================================================================
 Mark "LOG $LogFile"
 Write-Host "$GameName for Windows - setup" -ForegroundColor Green
@@ -362,7 +417,7 @@ What to do:
   2. In the Visual Studio Installer choose the workload "Desktop development with C++".
   3. Under "Individual components" also tick "C++ Clang tools for Windows" and
      "C++ CMake tools for Windows" (search for "Clang" and "CMake").
-  4. Install (about 10 GB), then $(if ($Wizard) { 'press Retry' } else { 'run setup.cmd again' }).
+  4. Install (about 10 GB), then $(Again).
 If Visual Studio is installed already: Visual Studio Installer > Modify, and add the missing parts.
 "@
 if (-not (Test-Path $vswhere)) { Fail "Visual Studio was not found.`n$vsWhy" }
@@ -380,7 +435,7 @@ $sdk = @($env:VULKAN_SDK, [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'U
     Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Include\vulkan\vulkan.h')) } | Select-Object -First 1
 $sdkWhy = @"
 What to do: install the Vulkan SDK (1.3 or newer, free) from https://vulkan.lunarg.com/sdk/home#windows
-(the "SDK Installer" for Windows; the default components are enough), then $(if ($Wizard) { 'press Retry' } else { 'run setup.cmd again' }).
+(the "SDK Installer" for Windows; the default components are enough), then $(Again).
 "@
 if (-not $sdk) { Fail "the Vulkan SDK was not found (VULKAN_SDK is not set, or has no Include\vulkan\vulkan.h).`n$sdkWhy" }
 foreach ($f in 'Lib\vulkan-1.lib', 'Bin\glslangValidator.exe') {
@@ -410,17 +465,18 @@ if (-not $GameFolder) {
     else {
         Say "There are no game files in $Extracted yet."
         Say 'Extract the DATA partition of your disc (INSTALL.txt says how), then give the folder that holds sys\ and files\.'
+        if ($Launcher) { Fail-Input 'there are no game files yet: choose your extracted DATA partition (the folder with sys and files).' }
         $GameFolder = Ask 'Path of your extracted game files (it is copied into gamedata\extracted)'
     }
 }
 $copyNeeded = $false
 if ($GameFolder) {
     $src = Find-GameRoot $GameFolder
-    if (-not $src) { Fail "there is no sys\main.dol in $GameFolder or one folder below it: choose the folder of the extracted DATA partition (it holds sys\ and files\)" }
+    if (-not $src) { Fail-Input "there is no sys\main.dol in $GameFolder or one folder below it: choose the folder of the extracted DATA partition (it holds sys\ and files\)" }
     $copyNeeded = -not $InPlace -and -not ($src.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase))
 }
 $id = Test-GameId $src
-if ($id -ne $TitleId) { Fail "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId). Only the European disc is supported (other versions have different code)." }
+if ($id -ne $TitleId) { Fail-Input "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId). Only the European disc is supported (other versions have different code)." }
 if ($copyNeeded) {
     $target = Join-Path $Extracted 'DATA'
     Record 'items' 'game' (Rel $Extracted)  # (recorded before the copy: a stopped copy leaves part of it)
@@ -429,7 +485,7 @@ if ($copyNeeded) {
     foreach ($e in $expect) {
         $from = Join-Path $src $e.path
         $to = Join-Path $target $e.path
-        if (-not (Test-Path -LiteralPath $from)) { Fail "a game file is missing in ${src}: $($e.path). Extract the DATA partition again (the whole partition)." }
+        if (-not (Test-Path -LiteralPath $from)) { Fail-Input "a game file is missing in ${src}: $($e.path). Extract the DATA partition again (the whole partition)." }
         if (-not (Test-Path -LiteralPath $to) -or (Get-Item -LiteralPath $to).Length -ne $e.size) {
             New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
             Copy-Item -LiteralPath $from -Destination $to -Force
@@ -474,7 +530,7 @@ if ((Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFi
         Progress $done $expBytes
     }
     if ($bad.Count) {
-        Fail ("{0} of the {1} game files in {2} do not match the PAL disc (RCJP8P):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
+        Fail-Input ("{0} of the {1} game files in {2} do not match the PAL disc (RCJP8P):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
     }
     Set-Content -LiteralPath $stampFile -Value $stamp -Encoding UTF8
     Say "game files: all $(@($expect).Count) files verified ($([math]::Round($expBytes / 1GB, 2)) GB), SHA-1 of main.dol $($dolExp.sha.Substring(0, 8).ToLowerInvariant())... as expected"
@@ -499,18 +555,20 @@ if ((Test-Path -LiteralPath $genStamp) -and ((Get-Content -LiteralPath $genStamp
 }
 
 Step 5 'Building the game' "The recompiled code and the runtime are compiled into conduit.exe: the longest step ($Jobs at a time). The PC stays usable, but slower."
+if (Test-Path -LiteralPath $ReleaseStamp) { Remove-Item -LiteralPath $ReleaseStamp -Force }
 if (-not $SkipBuild) {
     $t0 = Get-Date
     if ((Invoke-Shown 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildPs, '-Config', 'Release', '-Jobs', "$Jobs", '-Target', 'conduit') $ninja) -ne 0) {
-        Fail "building the game failed (see the messages above). If the compiler ran out of memory, $(if ($Wizard) { 'press Back, set fewer parallel compiles in the options (' } else { 'run setup.cmd -Jobs ' })$([Math]::Max(1, [int]($Jobs / 2)))$(if ($Wizard) { ') and press Retry' })"
+        Fail "building the game failed (see the messages above). If the compiler ran out of memory, $(if ($Launcher) { 'close other programs and press Set Up again' } else { "$(if ($Wizard) { 'press Back, set fewer parallel compiles in the options (' } else { 'run setup.cmd -Jobs ' })$([Math]::Max(1, [int]($Jobs / 2)))$(if ($Wizard) { ') and press Retry' })" })"
     }
     Say ("built in {0:N1} minutes" -f ((Get-Date) - $t0).TotalMinutes)
 }
 if (-not (Test-Path $Exe)) { Fail "the game executable was not built ($Exe)" }
-if (-not (Test-Path (Join-Path $BuildDir 'shaders\gx_uber_vert.h'))) { Fail "the game was built without its Vulkan renderer (CMake did not find the Vulkan SDK). Check the Vulkan SDK installation and press Retry.`n$sdkWhy" }
+if (-not (Test-Path (Join-Path $BuildDir 'shaders\gx_uber_vert.h'))) { Fail "the game was built without its Vulkan renderer (CMake did not find the Vulkan SDK). Check the Vulkan SDK installation and $(Again).`n$sdkWhy" }
 Say "game: $Exe"
 
-if ($Wizard) { Step 6 'Finishing' 'Your saves folder, play.cmd and the shortcuts'' icon; the wizard offers the shortcuts on its last page.' }
+if ($Launcher) { Step 6 'Finishing' 'Your saves folder and play.cmd; RecompLauncher starts the game.' }
+elseif ($Wizard) { Step 6 'Finishing' 'Your saves folder, play.cmd and the shortcuts'' icon; the wizard offers the shortcuts on its last page.' }
 else { Step 6 'Finishing' 'Your saves folder, play.cmd, and "The Conduit" shortcuts on the desktop and in the Start menu.' }
 $User = Abs $UserDir
 New-Item -ItemType Directory -Force $User | Out-Null
@@ -572,10 +630,12 @@ if (-not $NoShortcut) {
 
 Write-Host ''
 Write-Host 'Setup complete. The Conduit is ready.' -ForegroundColor Green
-Say 'Start it with the "The Conduit" shortcut (or play.cmd in this folder).'
+if ($Launcher) { Say 'Start it from RecompLauncher (or TheConduit.exe / play.cmd in this folder).' }
+else { Say 'Start it with the "The Conduit" shortcut (or play.cmd in this folder).' }
 Say '  - Keyboard and mouse (WASD, mouse aim) or an Xbox controller; INSTALL.txt lists the keys.'
 Say '  - F11 or Alt+Enter: window / fullscreen.   F1: show the mouse pointer.   F6 / F7 / F8: ray-traced extras on / off.'
 Say "Your saves are in $User; your game files in $game. Never share these folders."
+Set-Content -LiteralPath $ReleaseStamp -Value (Release-Stamp) -Encoding UTF8
 Mark 'DONE'
 try { Stop-Transcript | Out-Null } catch {}
 exit 0

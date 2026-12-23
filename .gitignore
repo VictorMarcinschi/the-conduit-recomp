@@ -30,3 +30,4 @@ __pycache__/
 # The install-ready package (tools/installer/make_package.ps1) and what an installation writes at the top
 /package/
 /play.cmd
+/recompdata/
