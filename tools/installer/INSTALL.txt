@@ -37,25 +37,24 @@ INSTALLING
 1. Unpack this package into a folder of its own, for example D:\Games\The Conduit (a short path without
    special characters is best; no administrator rights are needed).
 
-2. Start setup.exe. The wizard:
-     - checks this PC and the build tools (buttons open the Visual Studio Installer or the Vulkan SDK page),
-     - asks for your extracted game files: copied into gamedata\extracted, or read where they are,
-     - lets you choose the PC additions (all on by default: 60 fps, resolution fit to your display,
-       fullscreen, ray-traced ambient occlusion, bounce light and shadows; dead enemies also stay),
-     - checks every game file (size and SHA-1), recompiles the game's code and builds the game
-       (5 to 15 minutes in all; the PC stays usable),
-     - offers shortcuts on the desktop and in the Start menu (with the emblem from your disc's banner) and
-       an entry in Settings > Apps.
-   If anything stops it, the wizard says what to do; Retry continues where it stopped.
+2. With RecompLauncher: add the game, choose your extracted folder when it asks, and press Set Up. It runs
+   TheConduit.exe --prepare, which checks this PC and the build tools, copies your game files into
+   gamedata\extracted, checks every file (size and SHA-1), recompiles the game's code and builds the game
+   (5 to 15 minutes in all; the PC stays usable). Its settings page has the PC additions.
 
-   Without the wizard: setup.cmd -GameFolder "<your extracted folder>" does the same in a console
-   (add -InPlace to read the files where they are).
+   Without a launcher: setup.cmd -GameFolder "<your extracted folder>" does the same in a console
+   (add -InPlace to read the files where they are). If anything stops it, it says what to do; run it again
+   and it continues where it stopped.
+
+   The PC additions are on by default: 60 fps, resolution fit to your display, fullscreen, ray-traced
+   ambient occlusion, bounce light and shadows; dead enemies also stay.
 
 
 PLAYING
 -------
 
-Start "The Conduit" from the desktop or the Start menu (or play.cmd in this folder).
+Start it from RecompLauncher, with TheConduit.exe in this folder, or with the "The Conduit" shortcut / play.cmd
+that setup.cmd makes.
 
 Keyboard and mouse (the crosshair stays centred; the mouse turns the view):
     W A S D            move                       Space / Enter      jump, confirm
@@ -75,10 +74,10 @@ Window keys:
     F6 / F7 / F8       ray-traced ambient occlusion / bounce light / shadows on or off
 
 PC additions: the game starts with 60 fps, a resolution fit to your display, fullscreen and the ray-traced
-extras on. Each can be turned off in the wizard, or by a line in play.cmd (README.md lists the WRC_* switches):
+extras on. Each can be turned off on RecompLauncher's settings page, or by a line in play.cmd (README.md lists the WRC_* switches):
     set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_RT_AO=0   set WRC_RT_GI=0
     set WRC_RT_SHADOWS=0   set WRC_KEEP_BODIES=0   or all at once:  set WRC_PC_DEFAULTS=0
-(the shortcuts then have to start play.cmd: run setup.exe again and untick the additions there).
+(setup.cmd -PcOff fps,res,fullscreen,ao,gi,shadows,bodies,frames,present writes such lines for you).
 
 Online play (Nintendo WFC), Wii Speak and WiiConnect24 are not available.
 
@@ -95,16 +94,16 @@ YOUR DATA
 UNINSTALLING
 ------------
 
-Settings > Apps > "The Conduit for Windows" > Uninstall, the "Uninstall The Conduit" shortcut in the Start menu,
-or setup.exe --uninstall. It removes the program, its build, the shortcuts and the Settings > Apps entry, and asks
-first: your saves and your game files are kept unless you untick them (deleting the saves asks once more). Game
-files you used in place elsewhere are never touched.
+RecompLauncher removes the game's folder itself (back up your saves first: its Saves button opens them).
+Set up with setup.cmd: powershell -ExecutionPolicy Bypass -File tools\installer\uninstall.ps1 -Root "<this folder>"
+lists what it removes and asks first; it removes the program, its build and the shortcuts and keeps your saves and
+game files (-Keep none removes them too). Game files you used in place elsewhere are never touched.
 
 
 TROUBLESHOOTING
 ---------------
 
-- "the Vulkan SDK was not found": install it (see WHAT YOU NEED), then press Retry.
+- "the Vulkan SDK was not found": install it (see WHAT YOU NEED), then set up again (Set Up / setup.cmd).
 - "... do not match the PAL disc": extract the DATA partition again; only the unmodified European disc works.
-- The build runs out of memory: Back, fewer parallel compiles on the options page, Retry.
-- The setup log is in gamedata\setup_<date>.log (the wizard's own log next to it).
+- The build runs out of memory: close other programs, or setup.cmd -Jobs 2.
+- The setup log is in gamedata\setup_<date>.log; the game's own log (with RecompLauncher) in recompdata\logs.

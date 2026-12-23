@@ -8,11 +8,13 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 
 | file | what |
 |---|---|
-| `setup.exe` (package only) | the installation and uninstall wizard (`tools/wizard`, built by make_package; not in git) |
+| `recomplauncher.json` | RecompLauncher's description of the game: input, setup step, start, settings, saves (section below) |
+| `TheConduit.exe` (package only) | `tools/play`: the setup step (`--prepare`) and the program players start; built by make_package |
+| `setup.exe` (`-WithWizard` only) | the installation and uninstall wizard (`tools/wizard`; not in releases, not in git) |
 | `setup.cmd` | the console alternative: starts `tools\installer\setup.ps1` (arguments passed on) |
-| `tools/installer/setup.ps1` | the setup's 6 steps, each idempotent; with `-Wizard` the wizard's non-interactive engine |
+| `tools/installer/setup.ps1` | the setup's 6 steps, each idempotent; with `-Wizard` the wizard's non-interactive engine, with `-Launcher` RecompLauncher's setup step |
 | `tools/installer/uninstall.ps1` | the uninstall engine (install record and link-safe walker) |
-| `tools/installer/make_package.ps1` | `package\The Conduit\` + `package\TheConduit-setup.zip` from `git archive HEAD`, refusal list, `setup.exe` |
+| `tools/installer/make_package.ps1` | `package\The Conduit\` + `package\TheConduitRecomp-<version>-Windows-x64.zip` from `git archive HEAD`, refusal list, `TheConduit.exe` |
 | `tools/installer/INSTALL.txt` | the user's guide; moved to the package's top by make_package |
 | `tools/wizard/` | `wizard.cpp`, `wizard.rc`, `resource.h`, `setup.manifest` (comctl32 v6, per-monitor DPI v2, asInvoker), `CMakeLists.txt` (standalone project, target `conduit-setup`) |
 | `tools/recomp/config/RCJP8P/extract_sha1.txt` | what the user's files must be (357 files: SHA-1, size, path; hashes only). Already committed for `tools/disc/verify_extract.py` |
@@ -137,16 +139,45 @@ folder itself goes only when nothing is left; otherwise `README-kept.txt` says w
 ## Package (`tools\installer\make_package.ps1`)
 
 `git archive HEAD` (commit first) without `CLAUDE.md`, the script itself and `docs\images` (screenshots of the
-running game); `INSTALL.txt` to the top, `VERSION.txt` ("The Conduit for Windows, source revision <rev>, packaged
-<date>"), `setup.exe` built in `package\build_setup` (-j 3, below normal), `MANIFEST.txt` ("<size>\t<path>" per
+running game); `INSTALL.txt` to the top, `VERSION.txt` ("The Conduit for Windows <version>, source revision <rev>, packaged
+<date>"), `TheConduit.exe` built in `package\build_TheConduit` (-j 3, below normal; `setup.exe` only with
+`-WithWizard`, in `package\build_setup`), `MANIFEST.txt` ("<size>\t<path>" per
 file). **Refused** (deleted, exit 1) when any file could hold game data, keys or build output: Wii disc / game file
 types (`.dol .rel .iso .wbfs .rvz .ciso .gcz .wia .gcm .gcs .bnr .tpl .brres .arc .u8 .bik .thp .wad .tik .tmd .cert
 .bin .img .dkey .key`), images and icons (`.png .jpg .jpeg .bmp .ico`), captures / recordings / logs (`.gxcap .wav
-.dmp .log`), build output (`.exe .dll .obj .lib .pdb .ilk .exp` except `setup.exe` at the top), the folders gamedata,
+.dmp .log`), build output (`.exe .dll .obj .lib .pdb .ilk .exp` except `TheConduit.exe` / `setup.exe` at the top), the folders gamedata,
 userdata*, generated*, build*, package, logs, captures, and files over 20 MB. `-SelfTest` plants 12 such files in a
-scratch copy and requires every one to be refused; `-SkipWizard` packages without setup.exe.
+scratch copy and requires every one to be refused. The zip is `package\TheConduitRecomp-<version>-Windows-x64.zip`
+(`-Version v0.1.0`; without it the revision): the release file, with `recomplauncher.json` and `TheConduit.exe` at
+its top. Releases carry no installer (RecompLauncher takes portable zips only), so the wizard is opt-in.
 
-    powershell -ExecutionPolicy Bypass -File tools\installer\make_package.ps1 [-SelfTest] [-SkipWizard]
+    powershell -ExecutionPolicy Bypass -File tools\installer\make_package.ps1 -Version v0.1.0 [-SelfTest] [-WithWizard]
+
+## RecompLauncher (`recomplauncher.json`, `TheConduit.exe`)
+
+[RecompLauncher](https://recomplauncher.com) installs a release zip and runs a setup step on the player's PC
+(its docs/ADD-SUPPORT.md). `recomplauncher.json` (top of the repo and of the zip; checked against
+https://recomplauncher.com/schema/recomplauncher.json) says:
+
+- **Input** `game`: a folder, the extracted DATA partition (`check.file` `sys/main.dol`). Disc images (ISO, RVZ,
+  WBFS) are not taken: reading them needs the disc keys and the project never decrypts.
+- **Setup step** `TheConduit.exe --prepare --game=<folder>`: runs `setup.ps1 -Launcher` without a window.
+  `keeps_copy`: the files are copied into `gamedata\extracted` (`folders.game`), so after a new release the step
+  runs without `--game` and rebuilds from that copy. `done`: `build\release\conduit.exe` and
+  `build\release\wrc_release_stamp.txt`.
+- **Start** `TheConduit.exe [--set=WRC_NAME=value ...]`: starts `build\release\conduit.exe`; each `--set=` is one
+  `WRC_*` switch for this run (the settings page: display, ray tracing, gameplay, controls, advanced). With
+  `RECOMPLAUNCHER_DATA` set, saves go to `<data>\user` (`saves`: the NAND title folder) and the log to
+  `<data>\logs\game.log` (five kept). Exit code 3: not built yet.
+
+`setup.ps1 -Launcher` is the wizard's engine with the launcher's protocol instead of the marker lines: one
+`progress <0..1> <step title>` per step and per percent of the long steps (UTF-8), the reason last when it stops
+(`SETUP STOPPED: ...`, exit 1), `wrong-input game <reason>` first when the game files are missing, of another
+game or do not match the hashes. No shortcuts, no registry entry, writes only inside the release folder (and
+`RECOMPLAUNCHER_DATA`). **Already built:** the release stamp holds `VERSION.txt` and the verified-files stamp; it
+is deleted before the build and written after the last step. When the step runs without `--game`, the exe exists
+and the stamp matches, it prints `progress 1 Already built` and exits 0 at once. A stopped run leaves no stamp,
+so the next run continues (every step skips what it finds done). No self-update anywhere.
 
 ## Tests without a person (`setup.exe` switches)
 
