@@ -55,6 +55,9 @@ struct Hooks {
   void (*command)(const uint8_t* a, uint32_t na, const uint8_t* b, uint32_t nb) = nullptr;
   // Bytes the CPU has written to the GP FIFO so far (any thread; measurement only).
   uint64_t (*fifo_written)() = nullptr;
+  // Cumulative ms the CP thread had nothing to parse / a game thread waited for FIFO space (any
+  // thread; measurement only; unset when the GP runs synchronously in a tool).
+  void (*cp_times)(double* idle_ms, double* stall_ms) = nullptr;
 };
 Hooks& hooks();
 

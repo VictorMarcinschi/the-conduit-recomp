@@ -103,7 +103,10 @@ void on_command(const uint8_t* a, uint32_t na, const uint8_t* b, uint32_t nb) {
     if (xfb >= g_frame) end();
   }
   if (int r = g_request.exchange(0)) {
-    for (int k = 1; k <= r; ++k) g_want.insert(xfb + uint64_t(k));
+    // A capture starts at the first command after copy N-1, so the first frame still reachable
+    // from here (copy xfb is in progress) is xfb + 2. (xfb + 1 was never started: F12 captures
+    // were requested but not written, live run livebodies1.)
+    for (int k = 1; k <= r; ++k) g_want.insert(xfb + 1 + uint64_t(k));
     log_write(LogLevel::Info, "capture: %d frame(s) requested at XFB copy %llu", r, (unsigned long long)xfb);
   }
   // Start right after copy N-1 (the state now is the state before the next command).

@@ -2,6 +2,7 @@
 // Multiplies the filtered AO into the scene colour at the internal resolution: depth-aware
 // upsample of the four nearest AO pixels, faded out with distance and on bright (emissive / lit to
 // white) pixels. Alpha is written back unchanged.
+#extension GL_GOOGLE_include_directive : require
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, rgba8) uniform image2D color;
@@ -11,6 +12,11 @@ layout(set = 0, binding = 2) uniform sampler2D ao_tex;
 // the colour without those lights (gx_uber.frag out_share). No fade: the light's own falloff is in it.
 layout(set = 0, binding = 3) uniform sampler2D sh_tex;
 layout(set = 0, binding = 4) uniform sampler2D share_tex;
+// Reflections (pc.refl > 0): the filtered traced picture (rt_refl_trace.comp), the material target
+// (R reflectance looking straight on, G roughness, B class + 8 from the table, A matrix slot) and the normals, for the Fresnel weight.
+layout(set = 0, binding = 5) uniform sampler2D refl_tex;
+layout(set = 0, binding = 6) uniform sampler2D mat_tex;
+layout(set = 0, binding = 7) uniform sampler2D normal_tex;
 
 layout(push_constant) uniform Push {
   vec4 proj1;   // p4 p5, viewport z range / 2^24, far z / 2^24
@@ -20,7 +26,20 @@ layout(push_constant) uniform Push {
   float fade0, fade1;  // view distance where the effect starts to fade, and where it is gone
   uint debug;          // 1: show the AO (and shadows) alone
   float shadow;        // shadow strength, 0 off
+  float refl;          // reflection strength, 0 off
+  float inv_scale;     // EFB pixels per internal-resolution pixel
+  vec4 proj0;          // XF projection p0 p1 p2 p3
+  vec4 vp;             // viewport wd, ht, x origin, y origin (EFB pixels)
+  vec4 up;             // the world's up direction in view space
+  uint refl_debug;
+  uint world_slot;     // position matrix slot of the level's static geometry (rt_refl_trace.comp)     // 1 material classes, 2 the scene's materials seen by primary rays, 3 reflections alone
 } pc;
+
+#include "rt_surface.glsl"
+
+// Colours of the material classes in the debug view (gpu/materials.h Class).
+const vec3 kClassColor[6] = vec3[6](vec3(0.25), vec3(0.2, 0.7, 0.2), vec3(0.2, 0.4, 0.9), vec3(0.9, 0.8, 0.2), vec3(0.2, 0.9, 0.9),
+                                    vec3(0.9, 0.2, 0.2));
 
 void main() {
   ivec2 p = pc.rect.xy + ivec2(gl_GlobalInvocationID.xy);
@@ -58,11 +77,75 @@ void main() {
   // lit where no traced neighbour belongs to this surface
   vec3 shade = share.a > 0.0 ? mix(vec3(1.0), mix(share.rgb, vec3(1.0), vw > 1e-6 ? vsum / vw : 1.0), pc.shadow) : vec3(1.0);
   vec4 c = imageLoad(color, p);
+  vec4 c0 = c;  // as the game drew it: the AO fades on what the game drew bright, not on a reflection
+  if (pc.refl > 0.0 || pc.refl_debug != 0u) {
+    vec4 m = texelFetch(mat_tex, p, 0);
+    uint mb = uint(m.b * 255.0 + 0.5), cls = mb & 7u;
+    // reflects: a material with reflectance, on the level's static geometry or named in the table
+    bool live = m.r > 0.0 && ((mb & 8u) != 0u || uint(m.a * 255.0 + 0.5) == pc.world_slot);
+    // The floor class reflects only where the surface faces up: the same stone covers walls, plinths
+    // and stairs, and those do not reflect (rt_refl_trace.comp writes nothing there either).
+    if (live && cls == 2u) {
+      vec3 P = rt_view_pos(p);
+      vec3 n = normalize(texelFetch(normal_tex, p, 0).xyz * 2.0 - 1.0);
+      if (dot(n, P) > 0.0) n = -n;
+      live = dot(rt_refl_normal(p, P, n), pc.up.xyz) >= 0.8;
+    }
+    if (pc.refl_debug == 1u) {  // what does not reflect shows as matte, whatever its class
+      vec3 cc = kClassColor[live ? min(cls, 5u) : 0u];
+      imageStore(color, p, vec4(mix(c.rgb, cc, 0.6) * (live ? 0.5 + 0.5 * m.r : 0.5), c.a));
+      return;
+    }
+    if (live || pc.refl_debug == 2u) {
+      vec3 rsum = vec3(0.0);
+      float rw = 0.0;
+      // the reflection image has its own size (up to this picture's)
+      ivec2 rhi = textureSize(refl_tex, 0) - 1;
+      vec2 fr = (vec2(p) + 0.5) * (vec2(rhi + 1) / vec2(textureSize(depth_tex, 0))) - 0.5;
+      ivec2 br = ivec2(floor(fr));
+      vec2 wr2 = fr - vec2(br);
+      for (int i = 0; i < 4; ++i) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        vec4 t = texelFetch(refl_tex, clamp(br + o, ivec2(0), rhi), 0);
+        float bl = (o.x == 1 ? wr2.x : 1.0 - wr2.x) * (o.y == 1 ? wr2.y : 1.0 - wr2.y);
+        float wr = bl * (t.a > 0.0 ? exp(-abs(t.a - z) / tol) : 0.0);
+        rsum += t.rgb * wr;
+        rw += wr;
+      }
+      if (pc.refl_debug >= 2u) {
+        imageStore(color, p, vec4(rw > 1e-6 ? rsum / rw : vec3(0.0), c.a));
+        return;
+      }
+      if (rw > 1e-6) {
+        // Fresnel (Schlick) on the vertex normal; rough surfaces reflect less of it as a picture.
+        vec2 e = (vec2(p) + 0.5) * pc.inv_scale;
+        vec3 V = normalize(vec3(((e.x - pc.vp.z) / pc.vp.x * z + pc.proj0.y * z) / pc.proj0.x,
+                                ((e.y - pc.vp.w) / pc.vp.y * z + pc.proj0.w * z) / pc.proj0.z, -z));
+        vec3 n = normalize(texelFetch(normal_tex, p, 0).xyz * 2.0 - 1.0);
+        if (dot(n, V) > 0.0) n = -n;
+        n = rt_refl_normal(p, -z * V / V.z, n);  // as the trace: floors are flat (rt_surface.glsl)
+        float ndv = clamp(abs(dot(n, V)), 0.0, 1.0), f0 = m.r, rough = m.g;
+        // (at flat angles a rough surface goes up to 1 - roughness, not to a mirror)
+        float fres = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - ndv, 5.0);
+        float wt = clamp(fres * (1.0 - rough) * (1.0 - rough) * pc.refl, 0.0, 1.0);
+        // the floor class (2) reflects only where it faces up
+        if (cls == 2u) wt *= smoothstep(0.8, 0.95, dot(n, pc.up.xyz));
+        // metal (class 3) tints what it reflects with its own colour
+        float mx = max(c.r, max(c.g, c.b));
+        vec3 tint = cls == 3u && mx > 0.02 ? mix(vec3(1.0), c.rgb / mx, 0.7) : vec3(1.0);
+        // Only what is brighter than the surface is added. The game's picture already holds each
+        // surface's look under its surroundings; laying the (blurred, lower-resolution) reflection
+        // over it as a whole washed the textures out (live run visrefl1: "smudged"). So a wall
+        // that mirrors a similar wall keeps its texture, and lights, screens and lit walls show.
+        c.rgb += max((rsum / rw) * tint - c.rgb, vec3(0.0)) * wt;
+      }
+    }
+  }
   float k = pc.strength * (1.0 - smoothstep(pc.fade0, pc.fade1, z));
   if (pc.debug != 0u) {
     imageStore(color, p, vec4(0.5 * mix(vec3(1.0), ao, k) * shade, c.a));  // half: the game's bloom would wash out white
     return;
   }
-  k *= 1.0 - smoothstep(0.7, 1.0, max(c.r, max(c.g, c.b)));
+  k *= 1.0 - smoothstep(0.7, 1.0, max(c0.r, max(c0.g, c0.b)));
   imageStore(color, p, vec4(c.rgb * mix(vec3(1.0), ao, k) * shade, c.a));
 }

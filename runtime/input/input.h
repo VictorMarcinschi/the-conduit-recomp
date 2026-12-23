@@ -24,6 +24,10 @@ void input_set_captured(bool captured, bool manual);  // manual (F1): menu / gam
 int input_take_capture_request();  // window thread: 1 capture, -1 release (mode changes), 0 none
 void input_mouse_delta(int dx, int dy);
 
+// Dev (runtime/os/corpses.cpp aim helper): a body yaw (game units, 4096 per turn) direct aim
+// writes into the player strat instead of turning by the mouse; NaN = none.
+void input_set_yaw_override(float yaw);
+
 // Guest thread, 100 Hz (Bluetooth tick): fills the remote's state.
 void input_poll(RemoteState& st);
 

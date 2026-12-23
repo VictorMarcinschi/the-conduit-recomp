@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 
 #include "analysis.h"
@@ -13,6 +14,10 @@ struct CodegenConfig {
   int chunks = 64;  // generated translation units (parallel compile)
   // Functions replaced by native runtime code: address -> C++ function name in namespace wrc::hle.
   std::map<uint32_t, std::string> hle;
+  // HLE entries marked "wrap" (third word): the original is still generated as f_<addr>_orig and
+  // f_<addr> first calls `bool hle::<name>(CPU&)`; true = handled (returns to the caller), false =
+  // the original runs (with whatever the hook changed in the registers).
+  std::set<uint32_t> wrap;
   bool load_hle(const std::string& path, std::string* err);
   // Title addresses for the runtime (symbols.txt next to hle.txt): emitted as wrc::sym::<name>.
   std::map<std::string, uint32_t> symbols;

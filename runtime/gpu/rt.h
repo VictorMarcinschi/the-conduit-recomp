@@ -20,8 +20,10 @@
 
 namespace wrc::gpu::rt {
 
-// WRC_RT_AO=1 or WRC_RT_SHADOWS=1: the device, the scene and the world pass's extra targets.
+// WRC_RT_AO=1, WRC_RT_SHADOWS=1 or WRC_RT_REFL=1: the device, the scene and the world pass's extra targets.
 bool requested();
+// WRC_RT_REFL=1: the world pass also writes the material target (a fourth colour attachment).
+bool refl_requested();
 // WRC_RT_SHADOWS=1: the world pass also writes the share target (a third colour attachment).
 bool shadows_requested();
 
@@ -50,6 +52,8 @@ bool enabled();  // ready and switched on (the window's key toggles)
 void toggle();   // any thread
 void toggle_gi();  // bounce light on / off (any thread)
 void toggle_shadows();  // shadows of local lights on / off (any thread)
+void toggle_refl();     // reflections on / off (any thread)
+void cycle_refl_debug();  // reflections: next debug view (any thread)
 
 // The normals target: view-space normal * 0.5 + 0.5, at the internal resolution, kept in
 // COLOR_ATTACHMENT_OPTIMAL between uses.
@@ -62,11 +66,26 @@ constexpr VkFormat kNormalsFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 VkImageView share_view();
 constexpr VkFormat kShareFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
-// What a hit on a draw's triangles looks like: its base texture and the texgen that addresses it;
-// the colour comes from the draw's first colour channel (vertex colours hold the baked light).
+// The material target (reflections): per pixel the draw's material as gpu/materials.h packs it
+// (R reflectance looking straight on, G roughness, B class + 8 from the table, A matrix slot). Same size and layout rule as the
+// normals target; bound with it, written only when refl_requested().
+VkImageView mat_view();
+constexpr VkFormat kMatFormat = VK_FORMAT_R8G8B8A8_UNORM;
+
+// What a hit on a draw's triangles looks like: base texture x light texture x gain.
+//   - base texture: TEV stage 0's map, with the texgen that addresses it;
+//   - light texture: a second texture the stages multiply in through coordinates that stay inside
+//     0-1 (a lightmap atlas: the walls and floors of this game are lit that way; pipes, props and
+//     characters by vertex colours);
+//   - gain: what the draw's TEV stages make of base x light, measured by the renderer by running
+//     the stages on the CPU with the channel colour at 0 (gain0) and at 1 (gain1); per vertex the
+//     channel colour (the baked vertex light) picks between them.
 struct Material {
   uint32_t tex = 0xFFFF;   // renderer texture descriptor index (0xFFFF: none, white)
   int32_t texgen = -1;     // XF texgen 0-7 giving the texture coordinate (-1: none)
+  uint32_t tex2 = 0xFFFF;  // the light texture
+  int32_t texgen2 = -1;
+  float gain0[3] = {0.0f, 0.0f, 0.0f}, gain1[3] = {1.0f, 1.0f, 1.0f};
   uint32_t vertex_flags = 0;  // kHas* of the draw
 };
 
@@ -75,9 +94,19 @@ struct Material {
 // positions, texture coordinates and channel colour are computed as gx_uber.vert does (lights
 // left out: in this game they are two faint fill lights, the light is in the vertex colours).
 void scene_begin();
-void scene_add(const HostVertex* verts, uint32_t nverts, const uint32_t* indices, uint32_t nindices, const uint32_t* xf,
-               const Material& mat);
+// Returns the draw's position matrix slot (reflections; 255: per-vertex matrices or too many):
+// draws that share a matrix share a slot, and the slot most vertices use is the level's static
+// geometry (its model matrix is the identity, so the matrix is the view matrix).
+uint32_t scene_add(const HostVertex* verts, uint32_t nverts, const uint32_t* indices, uint32_t nindices, const uint32_t* xf,
+                   const Material& mat);
 uint32_t scene_triangles();
+// Once per frame (XFB copy), in runs with reflections: the kept level geometry ages by frames.
+void note_frame();
+// Reflections: a draw of the pass reflects with this roughness (the filter passes run only when a
+// surface is rough enough to need them).
+void note_roughness(float rough);
+// Reflections: the colour of a ray that sees nothing (the previous frame's average picture).
+void set_ambient(const float* rgb);
 
 // Shadows: the draw's local light, from its XF state. A local light is one of colour channel 0
 // with spot / distance attenuation whose distance terms K1 or K2 are not zero (a lamp in the

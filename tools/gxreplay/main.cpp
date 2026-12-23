@@ -5,6 +5,8 @@
 // and every memory range the replay reads was stored in the capture (coverage).
 // --list prints one line per draw (primitive, VAT, vertex count / size, texture maps in use).
 // Phase 6 adds rendering through the Vulkan backend to PNG.
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,6 +49,7 @@ void (*g_render_draw)(const Draw&) = nullptr;
 void (*g_render_copy)(uint32_t) = nullptr;
 std::string g_png_base;
 int g_xfb_n = 0;
+bool g_bench_rep = false;  // --bench: a repeat of the frame (no pictures, no notes)
 
 void on_xfb_rgba(const uint32_t* px, uint32_t w, uint32_t h) {
   std::string path = g_png_base + ".xfb" + std::to_string(++g_xfb_n) + ".png";
@@ -111,7 +114,7 @@ void on_copy(uint32_t c) {
     uint32_t h = ((g.bp[0x4A] >> 10) & 0x3FF) + 1, tpf = (c >> 3) & 15, fmt = tpf / 2 + (tpf & 1) * 8;
     if ((c >> 9) & 1) h = h > 1 ? h / 2 : 1;
     uint32_t rows = (c >> 14) & 1 ? h : (h + (fmt == 0 ? 7 : 3)) / (fmt == 0 ? 8 : 4);
-    g_copied.push_back({dest & 0x1FFFFFFF, (dest & 0x1FFFFFFF) + rows * stride});
+    if (!g_bench_rep) g_copied.push_back({dest & 0x1FFFFFFF, (dest & 0x1FFFFFFF) + rows * stride});
   }
 #if WRC_HAVE_VULKAN
   if (g_dump_copies && !((c >> 14) & 1)) {  // decode what the copy wrote and save it
@@ -212,6 +215,9 @@ void on_draw(const Draw& d) {
     for (uint32_t i = 0; i < 9; ++i) std::printf(" %06X", g.bp[0x06 + i]);
     std::printf("\n    indcmd");
     for (uint32_t st = 0; st < stages; ++st) std::printf(" %06X", g.bp[0x10 + st]);
+    // coordinate scales (BP 0x30 / 0x31 + 2 * coord): what a stage without a texture lookup scales by
+    std::printf("\n    su size");
+    for (uint32_t c = 0; c < 8; ++c) std::printf(" %ux%u", (g.bp[0x30 + 2 * c] & 0xFFFF) + 1, (g.bp[0x31 + 2 * c] & 0xFFFF) + 1);
     std::printf("\n");
     for (uint32_t i = 0; i < nind; ++i) {
       uint32_t m = (g.bp[0x27] >> (6 * i)) & 7;
@@ -230,8 +236,12 @@ void on_draw(const Draw& d) {
   std::printf("  konst");
   for (uint32_t i = 0; i < 8; ++i) std::printf(" %06X", g.konst[i]);
   std::printf("\n");
-  for (uint32_t i = 0; i < g.xf[0x103F] && i < 8; ++i)
-    std::printf("    texgen %u %08X post %08X\n", i, g.xf[0x1040 + i], g.xf[0x1050 + i]);
+  for (uint32_t i = 0; i < g.xf[0x103F] && i < 8; ++i) {
+    // the texgen's matrix (XF 0x1018 / 0x1019 MATINDEX, 6 bits per texcoord; row address 4 * index)
+    const uint32_t mi = i < 4 ? (g.xf[0x1018] >> (6 + 6 * i)) & 63 : (g.xf[0x1019] >> (6 * (i - 4))) & 63, m = mi * 4;
+    std::printf("    texgen %u %08X post %08X  mtx %u [%.3g %.3g %.3g %.3g] [%.3g %.3g %.3g %.3g]\n", i, g.xf[0x1040 + i],
+                g.xf[0x1050 + i], mi, xf(m), xf(m + 1), xf(m + 2), xf(m + 3), xf(m + 4), xf(m + 5), xf(m + 6), xf(m + 7));
+  }
 #if WRC_HAVE_VULKAN
   std::vector<gpu::HostVertex> vs;
   uint32_t fl = gpu::load_vertices(d, vs);
@@ -258,10 +268,11 @@ template <class T> bool get(FILE* f, T& v) { return std::fread(&v, sizeof v, 1, 
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: gxreplay <frame.gxcap> [--list] [--no-render]\n");
+    std::fprintf(stderr, "usage: gxreplay <frame.gxcap> [--list] [--no-render] [--bench N]\n");
     return 2;
   }
   bool render = true;
+  int bench = 0;
   for (int i = 2; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--list")) g_list = true;
     if (!std::strcmp(argv[i], "--detail")) g_list = g_detail = true;
@@ -274,6 +285,10 @@ int main(int argc, char** argv) {
       g_skip_hi = dash ? std::strtoull(dash + 1, nullptr, 10) : g_skip_lo;
     }
     if (!std::strcmp(argv[i], "--no-render")) render = false;
+    // --bench N: the frame N more times in the same renderer, as fast as it goes, and the time per
+    // frame (command processing + recording + waiting for the GPU at the frame's copies): a steady
+    // measure of what a change costs, without the game. The first three repeats warm up.
+    if (!std::strcmp(argv[i], "--bench") && i + 1 < argc) bench = std::atoi(argv[++i]);
   }
   g_png_base = argv[1];
   FILE* f = std::fopen(argv[1], "rb");
@@ -319,6 +334,19 @@ int main(int argc, char** argv) {
   uint64_t want_draws = 0, want_verts = 0, want_dls = 0;
   bool ended = false;
   std::vector<uint8_t> buf;
+  const long records_at = std::ftell(f);
+  std::vector<double> bench_ms;
+  for (int pass = 0; pass <= bench; ++pass) {
+  if (pass) {  // again from the first record, quietly
+    std::fseek(f, records_at, SEEK_SET);
+    ended = false;
+    g_bench_rep = true;
+    g_list = g_detail = g_dump_tex = g_dump_copies = false;
+#if WRC_HAVE_VULKAN
+    if (render) gpu::set_xfb_rgba_hook(nullptr);
+#endif
+  }
+  const auto t0 = std::chrono::steady_clock::now();
   for (uint8_t type; !ended && get(f, type);) {
     switch (type) {
       case kRecState:
@@ -340,7 +368,7 @@ int main(int argc, char** argv) {
         if (it == blocks.end()) return std::fprintf(stderr, "memory block 0x%08X refers to unknown data\n", phys), 1;
         if (g_rendering && copied_overlap(phys, phys + size)) {
           static int skipped = 0;
-          if (++skipped <= 3) std::printf("  kept the replay's own EFB copy at 0x%08X (+0x%X) instead of the captured memory\n",
+          if (++skipped <= 3 && !g_bench_rep) std::printf("  kept the replay's own EFB copy at 0x%08X (+0x%X) instead of the captured memory\n",
                                           phys, size);
         } else {
           std::memcpy(replay_mem(phys), it->second.data(), size);
@@ -371,7 +399,17 @@ int main(int argc, char** argv) {
         return 1;
     }
   }
+  if (pass) bench_ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  }
   std::fclose(f);
+  if (bench_ms.size() > 3) {
+    std::vector<double> t(bench_ms.begin() + 3, bench_ms.end());
+    std::sort(t.begin(), t.end());
+    double sum = 0;
+    for (double x : t) sum += x;
+    std::printf("bench: %zu frames after 3 warm-up: median %.2f ms, mean %.2f, fastest %.2f, 90 %% within %.2f\n", t.size(), t[t.size() / 2],
+                sum / double(t.size()), t.front(), t[t.size() * 9 / 10]);
+  }
   if (!ended) return std::fprintf(stderr, "capture has no end record\n"), 1;
 
   const GxState& g = state();

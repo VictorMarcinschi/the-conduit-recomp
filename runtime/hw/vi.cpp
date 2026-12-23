@@ -3,6 +3,7 @@
 // Register facts: YAGCD "VI" (display interrupt registers DI0-DI3 at 0x30-0x3C: bit 31 interrupt
 // status, bit 28 enable; VCOUNT at 0x2C).
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 
 #include "core/log.h"
@@ -69,7 +70,13 @@ uint32_t fb_addr(uint32_t v) {
 void vi_init() {
   std::memset(g_regs, 0, sizeof g_regs);
   register_block({"VI", 0xCC002000, 0x100, &vi_read, &vi_write});
-  os::register_tick(kFrameTb, &retrace);
+  // The retrace keeps its rate (WRC_VI_STEADY=0: each one a period after the one before ran, as
+  // it was: 58.8-59.0 Hz measured, so a 60 fps game lost a frame a second on the way to the
+  // screen, docs/PERFORMANCE.md "Frames that never reach the screen").
+  const char* e = std::getenv("WRC_VI_STEADY");
+  const bool steady = !(e && *e == '0');
+  if (!steady) log_write(LogLevel::Info, "VI: retraces re-armed from when they ran (WRC_VI_STEADY=0)");
+  os::register_tick(kFrameTb, &retrace, steady);
 }
 
 uint64_t vi_frames() { return g_frames; }

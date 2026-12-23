@@ -66,12 +66,29 @@ std::atomic<bool> g_captured{false};  // the window has the mouse captured
 std::atomic<bool> g_gameplay{false};  // menu (false) or gameplay (true) bindings
 std::atomic<int> g_cap_req{0};        // for the window thread: 1 capture, -1 release
 std::atomic<bool> g_manual_release{false};  // F1 released the mouse during gameplay
-void set_mode(bool gameplay) {
+// Gameplay = the player strat reads the pointer (strat native ass_WiiGetPointerPos, once per game
+// frame while it is in control) or the level word is set, and the pause menu is not up.
+// GameLevelLoaded alone is 0 during all of 04_01's gameplay (run mode0401), so in 04_01 the
+// bindings stayed in menu mode and direct aim never engaged (seen live, 2026-11-14).
+uint64_t g_ptr_read_tick = 0;      // g_ticks when the pointer native last ran for a controller
+bool g_ptr_read_ever = false;
+uint64_t g_unpaused_idle = 0;      // polls, unpaused, without a pointer read for over 1 s
+bool game_wants_play() {
   const uint8_t* lv = host(sym::GameLevelLoaded);
-  if (!gameplay && (lv[0] | lv[1] | lv[2] | lv[3]) == 0) {
+  const bool level = (lv[0] | lv[1] | lv[2] | lv[3]) != 0;
+  const bool paused = *host(sym::GamePausedFlag) != 0;
+  // A pointer read keeps gameplay for 1 s: loading hitches and streaming must not flip the mode.
+  const bool reading = g_ptr_read_ever && g_ticks - g_ptr_read_tick <= 100;
+  // Front-end, level end, death or a long cutscene (3 s unpaused without the player reading):
+  // the next player starts with a level view and no use prompt.
+  g_unpaused_idle = (reading || paused) ? 0 : g_unpaused_idle + 1;
+  if (g_unpaused_idle == 300) {
     direct_aim_frontend();
     use_prompt_frontend();
   }
+  return (level || reading) && !paused;
+}
+void set_mode(bool gameplay) {
   if (gameplay != g_gameplay.load())
     log_write(LogLevel::Info, "input: %s mode", gameplay ? "gameplay" : "menu");
   g_gameplay = gameplay;
@@ -88,7 +105,14 @@ float g_aim_dz = 0.03f;    // WRC_AIM_DEADZONE: pointer offset where the game st
 // Guest thread only: input_poll and the native both run on it.
 bool g_direct_aim = false;
 float g_aim_deg_per_count = 0.04f;  // x WRC_MOUSE_SENS
-float g_aim_cx = 0, g_aim_cy = 0;   // counts not yet applied (mouse, right stick, script)
+float g_aim_cx = 0, g_aim_cy = 0;   // counts not yet applied
+float g_script_mx = 0, g_script_my = 0;  // pad script mx / my: counts per 10 ms, as a steady rate
+// Right stick in direct aim: counts per second, applied with each frame's real duration. The mouse
+// counts are taken straight from the window's raw input at frame time (direct_aim_apply): taking
+// them in the 100 Hz poll gave a 60 fps frame one or two polls' worth (10 or 20 ms) of motion, so
+// the turn speed alternated from frame to frame and the weapon's sway trembled (seen in a recording,
+// 2026-11-14).
+float g_aim_stick_x = 0, g_aim_stick_y = 0;
 uint64_t g_aim_tick = 0;            // g_ticks when the native last took them
 
 uint32_t button_bits(const std::string& n) {
@@ -259,9 +283,32 @@ void nat_wrap(CPU& c) {
       la = s;
     }
     uint64_t& last = g_nat_seen[(uint64_t(I) << 32) | c.r[3]];
-    if (last == 0 || g_ticks - last > 100)
-      log_write(LogLevel::Info, "nattrace: %s strat 0x%08X args %08X %08X %08X%s", g_nat[I].name.c_str(), c.r[3],
-                rd32(c, a), rd32(c, a + 4), rd32(c, a + 8), last ? " (again)" : "");
+    // WRC_NATIVE_TRACE=2: dead AI strats (class flags + 0x264 with 0x08400000 but without the
+    // live-AI bit 0x10) are logged at every call, at most every 0.3 s per native (how a death
+    // script loops; docs/STRATS_RCJP8P.md).
+    static const bool dead_all = [] { const char* e = std::getenv("WRC_NATIVE_TRACE"); return e && *e == '2'; }();
+    bool dead = false;
+    if (dead_all && c.r[3] >= 0x80000000u && c.r[3] < 0x81800000u - 0x400u) {
+      const uint32_t cls = rd32(c, c.r[3] + 0x264);
+      dead = (cls & 0x08400000u) == 0x08400000u && !(cls & 0x10u);
+    }
+    static std::unordered_map<uint64_t, uint64_t> dead_logged;
+    bool dead_log = false;
+    if (dead) {
+      uint64_t& dl = dead_logged[(uint64_t(I) << 32) | c.r[3]];
+      if (dl == 0 || g_ticks - dl > 30) dead_log = true, dl = g_ticks;
+    }
+    if (last == 0 || g_ticks - last > 100 || dead_log) {
+      // The strat's type name: *(*(strat + 0x27C) + 4) (as ass_PrintStrat prints it).
+      std::string type = "?";
+      if (c.r[3] >= 0x80000000u && c.r[3] < 0x93FFF000u) {
+        const uint32_t t = rd32(c, c.r[3] + 0x27C);
+        if (t >= 0x80000000u && t < 0x93FFFF00u) type = nat_arg(c, rd32(c, t + 4));
+      }
+      log_write(LogLevel::Info, "nattrace: %s strat 0x%08X %s args %s %s %s%s", g_nat[I].name.c_str(), c.r[3],
+                type.c_str(), nat_arg(c, rd32(c, a)).c_str(), nat_arg(c, rd32(c, a + 4)).c_str(),
+                nat_arg(c, rd32(c, a + 8)).c_str(), last ? " (again)" : "");
+    }
     last = g_ticks;
   }
   g_nat[I].orig(c);
@@ -290,7 +337,7 @@ void nat_register(std::integer_sequence<int, I...>) {
 
 void input_init(bool devices) {
   use_prompt_init();
-  if (const char* e = std::getenv("WRC_NATIVE_TRACE"); e && *e == '1')  // after use_prompt_init: wraps its hooks
+  if (const char* e = std::getenv("WRC_NATIVE_TRACE"); e && (*e == '1' || *e == '2'))  // after use_prompt_init: wraps its hooks
     nat_register(std::make_integer_sequence<int, kMaxNat>{});
   g_devices = devices;
   g_t0 = std::chrono::steady_clock::now();
@@ -372,6 +419,7 @@ void input_poll(RemoteState& st) {
 
   // script
   double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count();
+  float smx = 0, smy = 0;
   for (const auto& it : g_script) {
     if (t < it.t0 || t >= it.t1) continue;
     b |= it.buttons;
@@ -379,9 +427,11 @@ void input_poll(RemoteState& st) {
     if (it.axis == 1) sy = it.value;
     if (it.axis == 2) { px = it.value; have_ptr = true; }
     if (it.axis == 3) { py = it.value; have_ptr = true; }
-    if (it.axis == 4) g_aim_cx += it.value;
-    if (it.axis == 5) g_aim_cy += it.value;
+    if (it.axis == 4) smx = it.value;
+    if (it.axis == 5) smy = it.value;
   }
+  g_script_mx = smx;
+  g_script_my = smy;
   // Direct aim: counts nobody takes (cutscene, death, a strat that does not read the pointer)
   // are dropped after 0.2 s instead of turning the view all at once later.
   if (g_ticks - g_aim_tick > 20) g_aim_cx = g_aim_cy = 0;
@@ -476,10 +526,7 @@ void input_poll(RemoteState& st) {
     // Menu / gameplay from the game itself (title symbols, found by memory diffs): gameplay while
     // a level is loaded and the pause menu is not up. (A byte of 0x8074CF94 used before was part
     // of a 32-bit value, not a flag: it flipped when 01_02 streamed in and left menu bindings on.)
-    const uint8_t* lv = host(sym::GameLevelLoaded);
-    bool level = (lv[0] | lv[1] | lv[2] | lv[3]) != 0;
-    bool paused = *host(sym::GamePausedFlag) != 0;
-    bool want_play = level && !paused;
+    bool want_play = game_wants_play();
     if (want_play != g_gameplay.load()) set_mode(want_play);
     play = want_play;
     // Esc: pause in gameplay (Wii 2), back in menus (Wii B). Start: pause (Wii 2). Pad B: crouch in
@@ -510,13 +557,19 @@ void input_poll(RemoteState& st) {
     if (g_ticks < grenade_until) b |= kVNcShake;
 
     // Pointer
+    g_aim_stick_x = g_aim_stick_y = 0;  // set again below while direct aim is in gameplay
     if (!g_focused && pad < 0) {
       g_ptr_x = g_ptr_y = 0.5f;  // no focus: centre (see input_focus)
     } else if (play && g_direct_aim) {
       // Direct aim: the pointer stays at the centre (the native returns the centre to the player
       // strat anyway); mouse counts and the right stick turn the view in the native.
-      g_aim_cx += float(g_dx.exchange(0)) + stick_rx * 20.0f;
-      g_aim_cy += float(g_dy.exchange(0)) + stick_ry * 12.0f;
+      // Mouse counts stay in g_dx / g_dy for the native; counts nobody takes are dropped (see above).
+      if (g_ticks - g_aim_tick > 20) {
+        g_dx = 0;
+        g_dy = 0;
+      }
+      g_aim_stick_x = stick_rx * 2000.0f;  // up to 80 degrees/s at 0.04 degrees per count
+      g_aim_stick_y = stick_ry * 1200.0f;
       g_vx = g_vy = 0;
       g_ptr_x = g_ptr_y = 0.5f;
     } else if (play) {
@@ -570,8 +623,7 @@ void input_poll(RemoteState& st) {
   }
 
   if (!g_devices) {  // headless: the mode is still followed (logged), so runs can check it
-    const uint8_t* lv = host(sym::GameLevelLoaded);
-    bool want = (lv[0] | lv[1] | lv[2] | lv[3]) != 0 && *host(sym::GamePausedFlag) == 0;
+    bool want = game_wants_play();
     if (want != g_gameplay.load()) set_mode(want);
   }
   // E (kVUse): A while a use prompt is up in gameplay (ammo crate, "to interact"), else Minus. The
@@ -616,6 +668,7 @@ void input_poll(RemoteState& st) {
 
 // Direct aim state (guest thread): the strat the native drives and our pitch for it.
 namespace {
+std::atomic<float> g_yaw_override{std::nanf("")};
 uint32_t g_aim_strat = 0;
 float g_aim_pitch = 0;  // game units (4096 per turn): the game has no pitch of its own to turn
 // The aim pitch lives in the player's camera strat (player + StratCamera), as that strat's X
@@ -630,14 +683,30 @@ void write_pitch(CPU& c, uint32_t strat) {
 }
 }  // namespace
 
+void input_set_yaw_override(float yaw) { g_yaw_override = yaw; }
+
 // From ass_WiiGetPointerPos (once per game frame for the player strat). Returns true when the
 // pointer the strat reads should be the centre.
 bool direct_aim_apply(CPU& c, uint32_t strat) {
+  static auto last = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  const float dt = std::fmin(0.1f, std::chrono::duration<float>(now - last).count());
+  last = now;
   if (!g_direct_aim || !g_gameplay.load()) {
     g_aim_cx = g_aim_cy = 0;
     return false;
   }
   g_aim_tick = g_ticks;
+  // This frame's motion: all raw mouse counts since the last frame, the stick for the frame's
+  // real duration, scripted counts.
+  g_aim_cx += float(g_dx.exchange(0)) + (g_aim_stick_x + g_script_mx * 100.0f) * dt;
+  g_aim_cy += float(g_dy.exchange(0)) + (g_aim_stick_y + g_script_my * 100.0f) * dt;
+  static const bool aim_log = std::getenv("WRC_AIM_LOG") != nullptr;  // dev: each frame's turn
+  if (aim_log) {
+    static int n = 0;
+    if (++n <= 2000)
+      log_write(LogLevel::Info, "aim: dt %.2f ms, dx %.2f dy %.2f counts", dt * 1000.0f, g_aim_cx, g_aim_cy);
+  }
   if (strat != g_aim_strat) {  // a new player strat (level start, respawn): level view
     log_write(LogLevel::Info, "input: direct aim drives strat 0x%08X", strat);
     g_aim_strat = strat;
@@ -646,6 +715,7 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
   constexpr float kUnitsPerDeg = 4096.0f / 360.0f;
   const float k = g_aim_deg_per_count * kUnitsPerDeg;
   float yaw = std::bit_cast<float>(rd32(c, strat + sym::StratBodyYaw)) + g_aim_cx * k;  // mouse right = yaw up
+  if (const float o = g_yaw_override.load(); !std::isnan(o)) yaw = o;  // dev aim helper
   yaw = std::fmod(yaw, 4096.0f);
   if (yaw < 0) yaw += 4096.0f;
   wr32(c, strat + sym::StratBodyYaw, std::bit_cast<uint32_t>(yaw));
@@ -668,6 +738,12 @@ void direct_aim_camera(CPU& c, uint32_t strat) {
 // Front-end (no level loaded): the next level starts with a level view even if the player strat
 // comes back at the same address.
 void direct_aim_frontend() { g_aim_strat = 0; }
+
+// From ass_WiiGetPointerPos (guest thread): a strat read the pointer this frame.
+void pointer_read() {
+  g_ptr_read_tick = g_ticks;
+  g_ptr_read_ever = true;
+}
 
 }  // namespace wrc::input
 
@@ -696,6 +772,7 @@ void ass_WiiGetPointerPos(CPU& c) {
     const uint32_t e = ctl + uint32_t(int32_t(rd32(c, ctl + 0xEC4)) * 236);
     x = rd32(c, e + 0x24);
     y = rd32(c, e + 0x28);
+    input::pointer_read();  // gameplay signal for the input layer
     if (bytes_ok && input::direct_aim_apply(c, strat)) x = y = 0;
   }
   wr32(c, out + 0, x);

@@ -19,7 +19,10 @@ void interrupts_init();
 // MSR[EE]: it is the device side). Period in time-base ticks.
 // Device tick on the guest thread every period_tb, run at safe points; period 0: only when
 // asked with tick_at (guest thread only).
-void register_tick(uint64_t period_tb, void (*fn)(CPU& c));
+// steady: the next tick is due one period after the last one was due, not after it ran, so the
+// rate does not fall behind by each tick's lateness (the VI retrace ran at 59.0 Hz instead of
+// 59.94). Ticks missed in a stall are dropped, not made up in a burst.
+void register_tick(uint64_t period_tb, void (*fn)(CPU& c), bool steady = false);
 void tick_at(void (*fn)(CPU& c), uint64_t tb);
 // Devices (any host thread): assert / deassert cause bits; asserting wakes the guest thread.
 void raise_irq(uint32_t bits);

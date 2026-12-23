@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/crash.h"
 #include "core/log.h"
 
 #pragma comment(lib, "dbghelp.lib")
@@ -33,26 +34,35 @@ struct Sample {
   int n;
 };
 
+// A frame without usable unwind data (a thread stopped inside a driver, as the CP thread often
+// is) can send the walk through a wild stack pointer: the read faults, and the sample keeps the
+// frames found so far (run defer-base-profcp crashed there before this guard).
 int walk(CONTEXT ctx, uint64_t* out) {
-  int n = 0;
-  for (; n < kDepth && ctx.Rip; ++n) {
-    out[n] = ctx.Rip;
-    DWORD64 base = 0;
-    PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
-    if (!fe) {  // leaf without unwind data: return address on top of the stack
-      if (!ctx.Rsp) break;
-      ctx.Rip = *reinterpret_cast<DWORD64*>(ctx.Rsp);
-      ctx.Rsp += 8;
-      continue;
+  volatile int n = 0;
+  __try {
+    for (; n < kDepth && ctx.Rip; n = n + 1) {
+      out[n] = ctx.Rip;
+      DWORD64 base = 0;
+      PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
+      if (!fe) {  // leaf without unwind data: return address on top of the stack
+        if (!ctx.Rsp) break;
+        ctx.Rip = *reinterpret_cast<DWORD64*>(ctx.Rsp);
+        ctx.Rsp += 8;
+        continue;
+      }
+      void* hd = nullptr;
+      DWORD64 ef = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fe, &ctx, &hd, &ef, nullptr);
     }
-    void* hd = nullptr;
-    DWORD64 ef = 0;
-    RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fe, &ctx, &hd, &ef, nullptr);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    if (n < kDepth) n = n + 1;  // the frame whose unwind faulted is recorded
   }
   return n;
 }
 
-void report(const std::vector<Sample>& samples, const std::string& out_path, double seconds) {
+std::string g_out_path;  // set by the game thread's profiler_start, for profiler_start_thread
+
+void report(const std::vector<Sample>& samples, const std::string& out_path, double seconds, const std::string& who) {
   HANDLE proc = GetCurrentProcess();
   SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME);
   SymInitialize(proc, nullptr, TRUE);
@@ -90,7 +100,7 @@ void report(const std::vector<Sample>& samples, const std::string& out_path, dou
   FILE* f = std::fopen(out_path.c_str(), "w");
   if (!f) return;
   double total = double(samples.size());
-  std::fprintf(f, "%zu samples over %.1f s of the game thread\n\n== exclusive ==\n", samples.size(), seconds);
+  std::fprintf(f, "%zu samples over %.1f s of the %s thread\n\n== exclusive ==\n", samples.size(), seconds, who.c_str());
   int k = 0;
   for (auto& [n, c] : sorted(excl)) {
     if (++k > 80) break;
@@ -127,18 +137,53 @@ void report(const std::vector<Sample>& samples, const std::string& out_path, dou
 
 }  // namespace
 
-void profiler_start(const char* out_path) {
-  const char* e = std::getenv("WRC_PROFILE");
-  if (!e || !out_path) return;
-  double start = std::atof(e), len = 10;
-  if (const char* c = std::strchr(e, ':')) len = std::atof(c + 1);
+namespace {
+void start_on(HANDLE th, const char* out_path, const char* who_name);
+HANDLE this_thread() {
   HANDLE th = nullptr;
   DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &th,
                   THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+  return th;
+}
+// A thread named by WRC_PROFILE_THREAD that started before the game thread set the output path.
+HANDLE g_named_thread = nullptr;
+std::string g_named;
+}  // namespace
+
+void profiler_start(const char* out_path) {
+  if (!std::getenv("WRC_PROFILE") || !out_path) return;
+  g_out_path = out_path;
+  const char* other = std::getenv("WRC_PROFILE_THREAD");
+  if (other && *other && std::strcmp(other, "game")) {  // that thread is sampled (profiler_start_thread)
+    if (g_named_thread) start_on(g_named_thread, out_path, g_named.c_str());
+    return;
+  }
+  start_on(this_thread(), out_path, "game");
+}
+
+void profiler_start_thread(const char* name) {
+  const char* other = std::getenv("WRC_PROFILE_THREAD");
+  if (!other || std::strcmp(other, name) || !std::getenv("WRC_PROFILE")) return;
+  if (g_out_path.empty()) {  // the game thread starts it once it knows where to write
+    g_named_thread = this_thread();
+    g_named = name;
+    return;
+  }
+  start_on(this_thread(), g_out_path.c_str(), name);
+}
+
+namespace {
+void start_on(HANDLE th, const char* out_path, const char* who_name) {
+  const char* e = std::getenv("WRC_PROFILE");
+  if (!e || !out_path || !th) return;
+  const std::string who = who_name;
+  double start = std::atof(e), len = 10;
+  if (const char* c = std::strchr(e, ':')) len = std::atof(c + 1);
   std::string out = out_path;
-  log_write(LogLevel::Info, "profiler: sampling the game thread from %.0f s for %.0f s", start, len);
-  std::thread([th, start, len, out] {
+  log_write(LogLevel::Info, "profiler: sampling the %s thread from %.0f s for %.0f s", who_name, start, len);
+  std::thread([th, start, len, out, who] {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    crash_handler_skip_this_thread();  // walk() catches its own faults
     // a high-resolution timer: Sleep(1) can be 15.6 ms when the process has no visible window
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     timeBeginPeriod(1);
@@ -162,8 +207,9 @@ void profiler_start(const char* out_path) {
       WaitForSingleObject(timer, INFINITE);
     }
     (void)t0;
-    report(samples, out, len);
+    report(samples, out, len, who);
   }).detach();
 }
+}  // namespace
 
 }  // namespace wrc

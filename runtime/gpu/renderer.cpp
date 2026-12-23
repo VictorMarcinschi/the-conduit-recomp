@@ -8,6 +8,7 @@
 //   0x52 copy control (3-6 target format, 9 half scale, 11 clear, 14 to XFB, 15 intensity),
 //   0x80-0xBB texture maps (TEX_MODE0 / 1, TEX_IMAGE0-3, TLUT).
 #include "gpu/renderer.h"
+#include "gpu/materials.h"
 #include "gpu/rt.h"
 
 #include <windows.h>
@@ -46,6 +47,7 @@
 #include "gx_uber_frag.h"
 #include "gx_uber_g_frag.h"
 #include "gx_uber_g_vert.h"
+#include "gx_uber_m_frag.h"
 #include "gx_uber_vert.h"
 
 namespace wrc::gpu {
@@ -79,6 +81,7 @@ struct Buffer {
   VkDeviceMemory mem = VK_NULL_HANDLE;
   uint8_t* map = nullptr;
   VkDeviceSize size = 0, used = 0;
+  VkDeviceSize lo = 0, hi = 0;  // the part in use as a ring: all of it, or one half per frame (Vk::defer)
 };
 struct Image {
   VkImage img = VK_NULL_HANDLE;
@@ -90,6 +93,12 @@ struct Texture {
   uint32_t w = 0, h = 0, levels = 1;
   uint64_t hash = 0;
   uint64_t checked = ~0ull;  // frame the content was last verified
+  // materials (gpu/materials.h): content key (hash, with the palette's for paletted formats),
+  // level 0's measurements, and (survey only) its texels
+  uint64_t mat_key = 0;
+  uint32_t fmt = 0;
+  mat::Stats st;
+  std::vector<uint32_t> px0;
   std::unordered_map<uint64_t, uint32_t> desc;  // sampler key -> descriptor index
 };
 
@@ -155,6 +164,14 @@ struct Batch {
   uint32_t tile_ok = 0, tile_bad = 0;
   LARGE_INTEGER t0{};
   double latency_ms = 0;  // queued -> interrupt raised
+  // A frame handed over at its XFB copy (Vk::defer) instead of a token: after the copies the
+  // completion thread writes the XFB to guest memory from the readback.
+  bool frame = false;
+  VkDeviceSize xfb_off = 0;
+  uint32_t xfb_w = 0, xfb_h = 0, xfb_dest = 0, xfb_stride = 0, xfb_yscale = 0;
+  uint64_t xfb_n = 0;
+  uint32_t set = 0, ncmds = 0;  // its half of the command buffers (GPU time, read when it is taken over)
+  std::atomic<bool> done{false};  // served (set under g_cq_mu)
 };
 constexpr uint32_t kHiKey = 0x100;  // CopyTex::dec key bit: decoded at the internal resolution
 enum WaitReason { kWaitXfb, kWaitSample, kWaitSync, kWaitFull, kWaitReasons };
@@ -188,9 +205,24 @@ struct Vk {
   // them (one queue: the last submit's fence covers the earlier ones) and only then resets the
   // rings. Two timestamp queries per buffer.
   static constexpr uint32_t kCmds = 128, kEarlyDraws = 48;
-  VkCommandBuffer cmds[kCmds] = {};
+  VkCommandBuffer cmds[2 * kCmds] = {};
   uint32_t cmd_i = 0, draws_in_cmd = 0;
   bool early = true;
+  // Frames in flight (WRC_FRAME_DEFER=1, docs/PERFORMANCE.md "The wait at the frame's XFB copy"):
+  // the XFB copy does not wait for the GPU. The frame's last command buffer goes out with a fence
+  // and the completion thread writes the pending texture copies and the XFB to guest memory; the
+  // game's draw done that follows the copy is answered once the frame's own tokens are (see the
+  // draw-done hook), so the game builds the next frame while the GPU finishes this one's last
+  // part. One frame is in flight at most: the rings, the readback ring
+  // and the command buffers have two halves (fset), a frame records into one, and the next hand-over
+  // first waits until the frame before has left the other (normally long done). Every other wait
+  // (flush) still ends with nothing in flight.
+  bool defer = false;
+  uint32_t fset = 0, cmd_base = 0;  // this frame's half; cmd is cmds[cmd_base + cmd_i]
+  Batch* inflight = nullptr;        // the frame handed over last, until it is taken over (reap)
+  uint64_t n_handed = 0, n_settle_waits = 0, n_early_done = 0;
+  double settle_ms = 0, token_wait_ms = 0;
+  bool xfb_hash = false;  // WRC_XFB_HASH=1: a log line with a hash of every XFB copy's pixels
   uint64_t early_submits = 0;
   // Completion thread (WRC_COMPLETION=0 off): a token does not make the CP wait for the GPU. Its
   // pending copies go to the GPU with a fence and to the completion thread, which waits, writes
@@ -235,6 +267,13 @@ struct Vk {
   bool gbuf = false;          // rendering with the normals target bound
   bool rt_share = false;      // WRC_RT_SHADOWS=1: opaque world draws also write the share target (third attachment)
   bool world_opaque = false;  // the pass has drawn an opaque draw
+  // Opaque draws with the world's camera per world pass of the frame (in the order the passes
+  // start), this frame so far and in the whole previous frame: tells an early blended draw (a sky
+  // layer before the scene: level 02_01) from the transparent draws that follow the scene.
+  uint32_t world_pass_i = 0, world_n[4] = {}, world_prev_n[4] = {};
+  bool mat_on = false;        // textures are measured for materials (reflections, or the survey)
+  bool rt_mat = false;        // WRC_RT_REFL=1: opaque world draws also write the material target (fourth attachment)
+  Texture* map_tex[8] = {};   // texture_for_map's last answer per map (nullptr: none, or an EFB copy)
   uint32_t world_xf[12] = {}; // its viewport (XF 0x101A-0x101F) and projection (0x1020-0x1025)
   rt::View world_view{};
   Image efb_color, efb_depth;
@@ -312,7 +351,7 @@ uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
 // CPU read 1.1 MB of EFB copy per frame from it at ~25 ms (run perf1 / perf2).
 Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool readback = false) {
   Buffer b;
-  b.size = size;
+  b.size = b.hi = size;
   VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   ci.size = size;
   ci.usage = usage;
@@ -399,13 +438,13 @@ void mem_barrier(VkPipelineStageFlags2 src, VkAccessFlags2 srca, VkPipelineStage
 // ---- command buffer lifecycle -------------------------------------------------------------------
 void begin_cmd() {
   if (v.recording) return;
-  v.cmd = v.cmds[v.cmd_i];
+  v.cmd = v.cmds[v.cmd_base + v.cmd_i];
   VKCHECK(vkResetCommandBuffer(v.cmd, 0));
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   VKCHECK(vkBeginCommandBuffer(v.cmd, &bi));
-  vkCmdResetQueryPool(v.cmd, v.ts_pool, 2 * v.cmd_i, 2);
-  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, v.ts_pool, 2 * v.cmd_i);
+  vkCmdResetQueryPool(v.cmd, v.ts_pool, 2 * (v.cmd_base + v.cmd_i), 2);
+  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i));
   v.recording = true;
   v.draws_in_cmd = 0;
 }
@@ -427,12 +466,13 @@ void begin_rendering() {
   VkRenderingAttachmentInfo da = ca;
   da.imageView = v.efb_depth.view;
   da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-  VkRenderingAttachmentInfo cas[3] = {ca, ca, ca};
-  if (v.gbuf) cas[1].imageView = rt::normals_view(), cas[2].imageView = rt::share_view();
+  VkRenderingAttachmentInfo cas[4] = {ca, ca, ca, ca};
+  if (v.gbuf) cas[1].imageView = rt::normals_view(), cas[2].imageView = rt::share_view(), cas[3].imageView = rt::mat_view();
+  const uint32_t gbuf_targets = v.rt_mat ? 4 : 3;  // the material target only in runs with reflections
   VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
   ri.renderArea = {{0, 0}, {kEfbW * v.scale, kEfbH * v.scale}};
   ri.layerCount = 1;
-  ri.colorAttachmentCount = v.gbuf ? 3 : 1;
+  ri.colorAttachmentCount = v.gbuf ? gbuf_targets : 1;
   ri.pColorAttachments = cas;
   ri.pDepthAttachment = &da;
   vkCmdBeginRendering(v.cmd, &ri);
@@ -444,6 +484,7 @@ void begin_rendering() {
 // Submits what is recorded and waits; resets the rings.
 void flush();
 void drain_completions();
+void settle_frame();
 
 // Hands what is recorded to the GPU without waiting (see Vk::cmds). The rings keep their
 // contents: the buffers in flight still read them.
@@ -454,7 +495,7 @@ void submit_early() {
     return;
   }
   end_rendering();
-  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * v.cmd_i + 1);
+  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
   VKCHECK(vkEndCommandBuffer(v.cmd));
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1;
@@ -469,12 +510,21 @@ void submit_early() {
   ++v.early_submits;
 }
 
+// GPU busy time: the sum over n command buffers from `first` (not the gaps between them).
+void add_gpu_time(uint32_t first, uint32_t n) {
+  uint64_t ts[2 * Vk::kCmds] = {};
+  const uint32_t nq = 2 * n;
+  if (vkGetQueryPoolResults(v.dev, v.ts_pool, 2 * first, nq, sizeof(uint64_t) * nq, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+    for (uint32_t i = 0; i < nq; i += 2)
+      if (ts[i + 1] > ts[i]) v.gpu_ms += double(ts[i + 1] - ts[i]) * v.ts_period_ns / 1e6;
+}
+
 void flush() {
   if (!v.recording && v.cmd_i == 0) return;
   begin_cmd();  // nothing open but buffers in flight: an empty one carries the fence
   Scoped timer(kFlush);
   end_rendering();
-  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * v.cmd_i + 1);
+  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
   VKCHECK(vkEndCommandBuffer(v.cmd));
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1;
@@ -488,31 +538,27 @@ void flush() {
   VKCHECK(vkWaitForFences(v.dev, 1, &v.fence, VK_TRUE, UINT64_MAX));
   if (v.rt_on) rt::collect();
   drain_completions();  // their copies leave the readback ring before it is reused
-  // GPU busy time: the sum over this flush's command buffers (not the gaps between them)
-  uint64_t ts[2 * Vk::kCmds] = {};
-  const uint32_t nq = 2 * (v.cmd_i + 1);
-  if (vkGetQueryPoolResults(v.dev, v.ts_pool, 0, nq, sizeof(uint64_t) * nq, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-    for (uint32_t i = 0; i < nq; i += 2)
-      if (ts[i + 1] > ts[i]) v.gpu_ms += double(ts[i + 1] - ts[i]) * v.ts_period_ns / 1e6;
+  add_gpu_time(v.cmd_base, v.cmd_i + 1);  // this flush's command buffers
   v.recording = false;
   v.cmd_i = 0;
   ++v.stats.submits;
-  v.vtx.used = v.idx.used = v.xf.used = v.bp.used = v.upload.used = 0;
+  for (Buffer* b : {&v.vtx, &v.idx, &v.xf, &v.bp, &v.upload}) b->used = b->lo;
   v.xf_dirty = true;
   v.have_bp = false;
 }
 
 bool fits(const Buffer& b, VkDeviceSize n, VkDeviceSize align) {
-  return ((b.used + align - 1) & ~(align - 1)) + n <= b.size;
+  return ((b.used + align - 1) & ~(align - 1)) + n <= b.hi;
 }
 
 // Space in a ring (flushes when full). Returns the offset.
 VkDeviceSize ring(Buffer& b, VkDeviceSize n, VkDeviceSize align) {
   VkDeviceSize off = (b.used + align - 1) & ~(align - 1);
-  if (off + n > b.size) {
-    if (n > b.size) fatal("Vulkan: %llu bytes do not fit a %llu-byte ring", (unsigned long long)n, (unsigned long long)b.size);
+  if (off + n > b.hi) {
+    if (n > b.hi - b.lo)
+      fatal("Vulkan: %llu bytes do not fit a %llu-byte ring", (unsigned long long)n, (unsigned long long)(b.hi - b.lo));
     flush();
-    off = 0;
+    off = b.lo;
   }
   b.used = off + n;
   return off;
@@ -577,6 +623,10 @@ void upload_texture(Texture& t, uint32_t fmt, const uint8_t* src, const uint8_t*
     if (!decode_texture(fmt, lw, lh, src, tlut, tlut_fmt, px.data()))
       log_once(0x7E000000ull | fmt, LogLevel::Error, "renderer: texture format 0x%X not decoded", fmt);
     std::memcpy(v.upload.map + o, px.data(), px.size() * 4);
+    if (l == 0 && v.mat_on) {
+      t.st = mat::measure(px.data(), lw, lh);
+      if (mat::survey_on()) t.px0 = px;
+    }
     VkBufferImageCopy r{};
     r.bufferOffset = o;
     r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
@@ -598,6 +648,7 @@ void upload_texture(Texture& t, uint32_t fmt, const uint8_t* src, const uint8_t*
 }
 
 void resolve_all(int reason);
+void reap_done();
 uint64_t copy_key(uint32_t addr, uint32_t w, uint32_t h);
 CopyTex* copy_for_texture(uint32_t addr, uint32_t w, uint32_t h, uint32_t fmt, uint32_t levels, bool pal, uint32_t bytes);
 uint32_t copy_texture_desc(CopyTex& ct, uint32_t tfmt, uint32_t mode0, uint32_t mode1, uint32_t addr);
@@ -627,7 +678,9 @@ uint32_t texture_for_map(uint32_t m) {
   uint32_t tlut_n = fmt == kC4 ? 16 : fmt == kC8 ? 256 : 16384;
   const uint8_t* tlut = gx::tmem() + std::min<uint32_t>(tlut_off, gx::kTmemSize - 2 * 16384);
   uint64_t key = uint64_t(addr) | uint64_t(fmt) << 32 | uint64_t(w) << 36 | uint64_t(h) << 46 | uint64_t(levels) << 56;
-  if (pal) key ^= hash64(tlut, 2 * tlut_n) ^ (uint64_t(tlut_fmt) << 62);
+  const uint64_t pal_hash = pal ? hash64(tlut, 2 * tlut_n) ^ (uint64_t(tlut_fmt) << 62) : 0;
+  key ^= pal_hash;
+  v.map_tex[m] = nullptr;
   uint32_t bytes = 0;
   {
     uint32_t lw = w, lh = h;
@@ -667,6 +720,9 @@ uint32_t texture_for_map(uint32_t m) {
     }
     t.checked = v.frame;
   }
+  t.mat_key = t.hash ^ pal_hash;
+  t.fmt = fmt;
+  v.map_tex[m] = &t;
   uint64_t skey = uint64_t(mode0 & 0xFFFFFF) | uint64_t(mode1 & 0xFFFFFF) << 24;
   auto d = t.desc.find(skey);
   if (d != t.desc.end()) return d->second;
@@ -775,11 +831,12 @@ VkPipeline pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf = f
   }
   VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
   // normals (and the shadows' share target): never blended, written by opaque draws only
-  VkPipelineColorBlendAttachmentState cbn[3] = {cb, {}, {}};
+  VkPipelineColorBlendAttachmentState cbn[4] = {cb, {}, {}, {}};
   if (normals)
     cbn[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
   if (normals && v.rt_share) cbn[2].colorWriteMask = cbn[1].colorWriteMask;
-  cbs.attachmentCount = gbuf ? 3 : 1;
+  if (normals && v.rt_mat) cbn[3].colorWriteMask = cbn[1].colorWriteMask;
+  cbs.attachmentCount = gbuf ? (v.rt_mat ? 4 : 3) : 1;
   cbs.pAttachments = cbn;
   VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE,
                           VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
@@ -787,9 +844,9 @@ VkPipeline pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf = f
   VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
   dy.dynamicStateCount = uint32_t(std::size(dyn));
   dy.pDynamicStates = dyn;
-  VkFormat cf[3] = {VK_FORMAT_R8G8B8A8_UNORM, rt::kNormalsFormat, rt::kShareFormat};
+  VkFormat cf[4] = {VK_FORMAT_R8G8B8A8_UNORM, rt::kNormalsFormat, rt::kShareFormat, rt::kMatFormat};
   VkPipelineRenderingCreateInfo pr{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-  pr.colorAttachmentCount = gbuf ? 3 : 1;
+  pr.colorAttachmentCount = gbuf ? (v.rt_mat ? 4 : 3) : 1;
   pr.pColorAttachmentFormats = cf;
   pr.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
   VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -855,6 +912,7 @@ struct Push {
   uint32_t xf_base, bp_base, flags, efb_w, efb_h;
   uint32_t tex[8];
   uint32_t rt_light;  // gx_common.glsl
+  uint32_t rt_mat;    // gx_common.glsl
 };
 
 // ---- ray tracing: the world pass (gpu/rt.h) -----------------------------------------------------
@@ -866,6 +924,9 @@ void world_end() {
   end_rendering();
   v.gbuf = false;
   if (!v.world_opaque) return;
+  // A frame in flight (Vk::defer) still reads the scene buffers its passes were recorded with:
+  // it has to leave the GPU before this frame's first pass is copied into them.
+  if (v.inflight) settle_frame();
   // More passes in a frame than ray tracing has scene buffers for (two): wait for the GPU.
   if (rt::pass_pending()) flush();
   begin_cmd();
@@ -883,9 +944,15 @@ void world_end() {
 //     then draws the scene): each such pass gets its own scene and trace.
 //   - Opaque = triangles, depth write on, blending off. Those with an alpha test that can fail
 //     (cut-outs) get normals and AO but do not occlude: the scene has no texture alpha.
-//   - The AO point is the first blended draw without depth write after an opaque one (the sorted
-//     transparent draws and particles follow the opaque ones), or the end of the pass.
+//   - The AO point is the first blended draw without depth write after the opaque ones (the sorted
+//     transparent draws and particles follow them), or the end of the pass. "After the opaque
+//     ones": at least 90 % of the opaque draws the pass had in the previous frame have been drawn.
+//     Level 02_01 draws a blended layer after its first four draws (sky), then 340 opaque ones.
 int world_draw(const gx::GxState& g, bool tri) {
+  const bool opaque_tri = tri && (g.bp[0x40] & 0x11) == 0x11 && !(g.bp[0x41] & 1);
+  const uint32_t pass = std::min(v.world_pass_i, 4u) - 1;  // of the pass running or just done (unused before the first)
+  if (v.world >= 2 && v.world_pass_i && opaque_tri && !std::memcmp(v.world_xf, &g.xf[0x101A], sizeof v.world_xf))
+    ++v.world_n[pass];  // opaque draws after the AO point (cut-outs between the transparent ones) count too
   if (v.world == 2 || (v.world == 0 && !rt::enabled())) return 0;
   auto xf = [&](uint32_t a) {
     float x;
@@ -899,6 +966,7 @@ int world_draw(const gx::GxState& g, bool tri) {
     if (v.world == 3 && (std::memcmp(v.world_xf, &g.xf[0x101A], sizeof v.world_xf) || !rt::enabled())) return 0;
     v.world = 1;
     v.world_opaque = false;
+    ++v.world_pass_i;
     std::memcpy(v.world_xf, &g.xf[0x101A], sizeof v.world_xf);
     rt::View& w = v.world_view;
     for (int i = 0; i < 6; ++i) w.proj[i] = xf(0x1020 + i);
@@ -921,14 +989,199 @@ int world_draw(const gx::GxState& g, bool tri) {
   }
   const uint32_t z = g.bp[0x40], at = g.bp[0xF3];
   const bool zwrite = (z & 0x11) == 0x11, blended = g.bp[0x41] & 1;
+  const uint32_t cur = std::min(v.world_pass_i, 4u) - 1;
   if (!tri || !zwrite || blended) {
-    if (v.world_opaque && blended && !zwrite) world_end();
+    if (v.world_opaque && blended && !zwrite && v.world_n[cur] * 10 >= v.world_prev_n[cur] * 9) world_end();
     return 0;
   }
   v.world_opaque = true;
+  ++v.world_n[cur];
   const uint32_t c0 = (at >> 16) & 7, c1 = (at >> 19) & 7, logic = (at >> 22) & 3;
   const bool always = logic == 0 ? (c0 == 7 && c1 == 7) : logic == 1 ? (c0 == 7 || c1 == 7) : false;
   return always ? 2 : 1;
+}
+
+// The draw's TEV stages on the CPU, in floats (gx_uber.frag is the reference; swap tables and the
+// compare modes are left out), with one texel value per texture map and one channel colour: what
+// the draw makes of its inputs. Reflections use it to shade what a ray hits (rt::Material gain).
+void tev_eval(const gx::GxState& g, const float tx[8][4], float ras, float out[3]) {
+  auto pair = [](uint32_t lo, uint32_t hi, float* o) {  // gx_uber.frag reg_pair: signed 11 bit
+    auto s11 = [](uint32_t x) { return float(int32_t(x << 21) >> 21) * (1.0f / 255.0f); };
+    o[0] = s11(lo & 0x7FF), o[3] = s11((lo >> 12) & 0x7FF), o[2] = s11(hi & 0x7FF), o[1] = s11((hi >> 12) & 0x7FF);
+  };
+  float r[4][4], k[4][4];
+  for (uint32_t i = 0; i < 4; ++i) {
+    pair(g.bp[0xE0 + 2 * i], g.bp[0xE1 + 2 * i], r[i]);
+    pair(g.konst[2 * i], g.konst[2 * i + 1], k[i]);
+    for (float& x : k[i]) x = std::clamp(x, 0.0f, 1.0f);
+  }
+  static const float kFrac[8] = {1.0f, 223 / 255.0f, 191 / 255.0f, 159 / 255.0f, 128 / 255.0f, 96 / 255.0f, 64 / 255.0f, 32 / 255.0f};
+  auto op = [](float a, float b, float c, float d, uint32_t bias, bool sub, uint32_t scale, bool clamp) {
+    if (bias == 3) return d;  // compare modes
+    a = std::clamp(a, 0.0f, 1.0f), b = std::clamp(b, 0.0f, 1.0f), c = std::clamp(c, 0.0f, 1.0f);
+    const float lerp = a * (1.0f - c) + b * c;
+    float x = d + (sub ? -lerp : lerp) + (bias == 1 ? 0.5f : bias == 2 ? -0.5f : 0.0f);
+    x *= scale == 1 ? 2.0f : scale == 2 ? 4.0f : scale == 3 ? 0.5f : 1.0f;
+    return clamp ? std::clamp(x, 0.0f, 1.0f) : std::clamp(x, -4.0f, 4.0f);
+  };
+  const uint32_t stages = ((g.bp[0x00] >> 10) & 15) + 1;
+  for (uint32_t s = 0; s < stages; ++s) {
+    const uint32_t ord = g.bp[0x28 + s / 2] >> ((s & 1) ? 12 : 0), map = ord & 7, chan = (ord >> 7) & 7;
+    const uint32_t cc = g.bp[0xC0 + 2 * s] & 0xFFFFFF, ac = g.bp[0xC1 + 2 * s] & 0xFFFFFF;
+    float tex[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    if (ord & 0x40) std::memcpy(tex, tx[map], sizeof tex);
+    const float rasc = chan <= 1 ? ras : 0.0f, rasa = chan <= 1 ? 1.0f : 0.0f;
+    const uint32_t ks = g.bp[0xF6 + s / 2];
+    const uint32_t kcsel = (s & 1) ? (ks >> 14) & 31 : (ks >> 4) & 31, kasel = (s & 1) ? (ks >> 19) & 31 : (ks >> 9) & 31;
+    auto kcomp = [&](uint32_t sel) { return k[(sel - 0x10) & 3][(sel - 0x10) >> 2]; };
+    float kc[3] = {0.0f, 0.0f, 0.0f};
+    for (int j = 0; j < 3; ++j) kc[j] = kcsel < 8 ? kFrac[kcsel] : kcsel >= 0x10 ? kcomp(kcsel) : kcsel >= 0x0C ? k[kcsel - 0x0C][j] : 0.0f;
+    const float ka = kasel < 8 ? kFrac[kasel] : kasel >= 0x10 ? kcomp(kasel) : 0.0f;
+    auto cin = [&](uint32_t sel, int j) {  // CPREV APREV C0 A0 C1 A1 C2 A2 TEXC TEXA RASC RASA ONE HALF KONST ZERO
+      switch (sel) {
+        case 0: case 2: case 4: case 6: return r[sel / 2][j];
+        case 1: case 3: case 5: case 7: return r[sel / 2][3];
+        case 8: return tex[j];
+        case 9: return tex[3];
+        case 10: return rasc;
+        case 11: return rasa;
+        case 12: return 1.0f;
+        case 13: return 128.0f / 255.0f;
+        case 14: return kc[j];
+        default: return 0.0f;
+      }
+    };
+    const float ai[8] = {r[0][3], r[1][3], r[2][3], r[3][3], tex[3], rasa, ka, 0.0f};  // APREV A0 A1 A2 TEXA RASA KONST ZERO
+    float cres[3];
+    for (int j = 0; j < 3; ++j)
+      cres[j] = op(cin((cc >> 12) & 15, j), cin((cc >> 8) & 15, j), cin((cc >> 4) & 15, j), cin(cc & 15, j), (cc >> 16) & 3, (cc >> 18) & 1,
+                   (cc >> 20) & 3, (cc >> 19) & 1);
+    const float ares = op(ai[(ac >> 13) & 7], ai[(ac >> 10) & 7], ai[(ac >> 7) & 7], ai[(ac >> 4) & 7], (ac >> 16) & 3, (ac >> 18) & 1,
+                          (ac >> 20) & 3, (ac >> 19) & 1);
+    for (int j = 0; j < 3; ++j) r[(cc >> 22) & 3][j] = cres[j];
+    r[(ac >> 22) & 3][3] = ares;
+  }
+  for (int j = 0; j < 3; ++j) out[j] = std::clamp(r[0][j], 0.0f, 1.0f);
+}
+
+// Reflections: what a ray that hits this draw sees (rt::Material): the light texture among the
+// stages' maps and the gain of the stages over base x light.
+void hit_material(const gx::GxState& g, const Push& pc, uint32_t stages, rt::Material& mat) {
+  const uint32_t ord0 = g.bp[0x28], m0 = ord0 & 7;
+  const bool have_base = mat.tex != 0xFFFF;
+  float tx[8][4];
+  for (auto& t : tx) t[0] = t[1] = t[2] = t[3] = 1.0f;
+  int light_map = -1;
+  for (uint32_t s = 0; s < stages; ++s) {
+    const uint32_t ord = g.bp[0x28 + s / 2] >> ((s & 1) ? 12 : 0), m = ord & 7;
+    if (!(ord & 0x40)) continue;
+    const Texture* t = v.map_tex[m];
+    if (!t) {  // an EFB copy: the lit-sphere lookup, a dim blob
+      if (pc.tex[m] != 0xFFFF) tx[m][0] = tx[m][1] = tx[m][2] = 0.03f;
+      continue;
+    }
+    for (int j = 0; j < 3; ++j) tx[m][j] = t->st.mean[j];
+    tx[m][3] = t->st.alpha_mean;
+    if (s == 0 || m == m0 || light_map >= 0) continue;
+    // A light texture: addressed by a texture coordinate that stays inside 0-1 on every vertex (an atlas).
+    const uint32_t tg = (ord >> 3) & 7, gen = g.xf[0x1040 + tg], src = (gen >> 7) & 31;
+    if (((gen >> 4) & 7) != 0 || src < 5 || src > 12) continue;
+    bool inside = !v.verts.empty();
+    for (const HostVertex& x : v.verts) {
+      const float a = x.tc[2 * (src - 5)], b = x.tc[2 * (src - 5) + 1];
+      if (!(a >= -0.02f && a <= 1.02f && b >= -0.02f && b <= 1.02f)) {
+        inside = false;
+        break;
+      }
+    }
+    if (inside) {
+      light_map = int(m);
+      mat.tex2 = pc.tex[m];
+      mat.texgen2 = int32_t(tg);
+    }
+  }
+  float div = 1.0f;
+  if (have_base) tx[m0][0] = tx[m0][1] = tx[m0][2] = 0.5f, div *= 0.5f;
+  if (light_map >= 0) tx[light_map][0] = tx[light_map][1] = tx[light_map][2] = 0.5f, tx[light_map][3] = 1.0f, div *= 0.5f;
+  tev_eval(g, tx, 0.0f, mat.gain0);
+  tev_eval(g, tx, 1.0f, mat.gain1);
+  for (int j = 0; j < 3; ++j) mat.gain0[j] /= div, mat.gain1[j] /= div;
+  // The sky: a shell around the viewer (its matrix puts it at the camera: the translation is small
+  // against the distance of its vertices; 02_01's dome has a radius of about 115 units). The game
+  // always draws all of it, but only the part of the level in view, so a ray towards a wall that
+  // was not drawn this frame ends on the sky instead (live run visrefl3: the metal detector
+  // mirrored the sky). Off screen the sky therefore gives nothing; a sky hit that is on screen
+  // still shows the frame's own colour there (rt_refl_trace.comp).
+  if (!v.verts.empty()) {
+    float m[12];
+    std::memcpy(m, &g.xf[(g.xf[0x1018] & 63) * 4], sizeof m);
+    const size_t step = std::max<size_t>(1, v.verts.size() / 16);
+    float dist = 0.0f;
+    uint32_t n = 0;
+    for (size_t i = 0; i < v.verts.size(); i += step, ++n) {
+      const float* p = v.verts[i].pos;
+      dist += std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    }
+    dist /= float(n);
+    const float shift = std::sqrt(m[3] * m[3] + m[7] * m[7] + m[11] * m[11]);
+    if (dist > 20.0f && shift < 0.2f * dist && (v.verts[0].mtx[0] & 0xFF) == 0xFF)
+      for (int j = 0; j < 3; ++j) mat.gain0[j] = mat.gain1[j] = 0.0f;
+  }
+}
+
+// Development (WRC_MAT_SURVEY=1): what this opaque world draw tells about its base texture.
+void survey_draw(const gx::GxState& g, const Push& pc, bool cutout, uint32_t nind, uint32_t stages, const mat::Material& material) {
+  const uint32_t ord = g.bp[0x28], m0 = ord & 7;
+  Texture* base = (ord & 0x40) ? v.map_tex[m0] : nullptr;
+  if (!base || base->px0.empty()) return;
+  mat::Use u;
+  u.mat = material;
+  u.cutout = cutout;
+  u.bump = nind != 0;
+  u.stages = stages;
+  u.chan_ctrl = g.xf[0x100E];
+  u.tev_sig = hash64(reinterpret_cast<const uint8_t*>(&g.bp[0xC0]), 0x20 * 4) ^ hash64(reinterpret_cast<const uint8_t*>(&g.bp[0x28]), 8 * 4);
+  for (uint32_t s = 0; s < stages; ++s) {
+    const uint32_t r = g.bp[0x28 + s / 2] >> ((s & 1) ? 12 : 0), m = r & 7;
+    if (!(r & 0x40) || m == m0) continue;
+    if (!v.map_tex[m]) u.litsphere |= pc.tex[m] != 0xFFFF;  // an EFB copy
+    else if (!u.tex1) u.tex1 = v.map_tex[m]->mat_key;
+  }
+  if (nind) {
+    const uint32_t m = g.bp[0x27] & 7;
+    if (Texture* b = v.map_tex[m]) {
+      u.bump_tex = b->mat_key;
+      if (!b->px0.empty()) mat::survey_texture(b->mat_key, b->w, b->h, b->fmt, b->px0.data(), b->st, true);
+    }
+  }
+  // view-space triangles: area, and how much of it faces up / down (the camera is level in survey runs)
+  const uint32_t def = g.xf[0x1018] & 63;
+  u.mtx = hash64(reinterpret_cast<const uint8_t*>(&g.xf[def * 4]), 48);
+  for (const HostVertex& x : v.verts) u.skinned |= (x.mtx[0] & 0xFF) != 0xFF;
+  auto vpos = [&](uint32_t i, float* o) {
+    const HostVertex& x = v.verts[i];
+    uint32_t pm = x.mtx[0] & 0xFF;
+    pm = pm == 0xFF ? def : pm & 63;
+    float mm[12];
+    std::memcpy(mm, &g.xf[pm * 4], sizeof mm);
+    for (int k = 0; k < 3; ++k) o[k] = mm[4 * k] * x.pos[0] + mm[4 * k + 1] * x.pos[1] + mm[4 * k + 2] * x.pos[2] + mm[4 * k + 3];
+  };
+  for (size_t i = 0; i + 2 < v.indices.size(); i += 3) {
+    float a[3], b[3], c[3];
+    vpos(v.indices[i], a), vpos(v.indices[i + 1], b), vpos(v.indices[i + 2], c);
+    const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+    const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(len > 1e-12f)) continue;
+    const float facing = n[0] * a[0] + n[1] * a[1] + n[2] * a[2];  // visible faces look at the camera (the origin)
+    const float ny = (facing > 0 ? -n[1] : n[1]) / len;
+    u.area += 0.5f * len;
+    if (ny > 0.7f) u.area_up += 0.5f * len;
+    if (ny < -0.7f) u.area_down += 0.5f * len;
+    ++u.tris;
+  }
+  mat::survey_texture(base->mat_key, base->w, base->h, base->fmt, base->px0.data(), base->st, false);
+  mat::survey_draw(base->mat_key, u);
 }
 
 void on_draw(const gx::Draw& d) {
@@ -975,6 +1228,7 @@ void on_draw(const gx::Draw& d) {
   build_indices(d.primitive, 0, d.count, topo);
   if (v.indices.empty()) return;
   if (rt_kind) pc.rt_light = rt::light_slot(g.xf);
+  uint32_t mtx_slot = 255;  // reflections: the draw's position matrix slot (rt::scene_add)
   if (rt_kind == 2) {
     // The draw's base texture for rays that hit it: TEV stage 0's map, when it is a texture from
     // memory (not an EFB copy such as the environment map) at the native size.
@@ -988,8 +1242,26 @@ void on_draw(const gx::Draw& d) {
         mat.texgen = int32_t((ord >> 3) & 7);
       }
     }
-    rt::scene_add(v.verts.data(), uint32_t(v.verts.size()), v.indices.data(), uint32_t(v.indices.size()), g.xf, mat);
+    if (v.rt_mat) hit_material(g, pc, stages, mat);
+    mtx_slot = rt::scene_add(v.verts.data(), uint32_t(v.verts.size()), v.indices.data(), uint32_t(v.indices.size()), g.xf, mat);
   }
+  // Reflections: the draw's material, from its base texture and whether the game gives it its
+  // bump + specular stages (indirect stages, or a stage sampling an EFB copy: the lit-sphere lookup).
+  mat::Material material;
+  if (rt_kind && v.mat_on) {
+    const uint32_t ord = g.bp[0x28];
+    const Texture* base = (ord & 0x40) ? v.map_tex[ord & 7] : nullptr;
+    bool shaded = nind != 0;
+    for (uint32_t s = 0; s < stages && !shaded; ++s) {
+      const uint32_t r = g.bp[0x28 + s / 2] >> ((s & 1) ? 12 : 0);
+      shaded = (r & 0x40) && !v.map_tex[r & 7] && pc.tex[r & 7] != 0xFFFF;
+    }
+    const Texture* bump = nind ? v.map_tex[g.bp[0x27] & 7] : nullptr;
+    if (base && rt_kind == 2) material = mat::classify(base->mat_key, base->st, shaded, bump ? bump->st.detail : 0.0f);  // cut-outs stay plain
+    if (material.refl > 0.0f) rt::note_roughness(material.rough);
+    pc.rt_mat = mat::pack(material) | mtx_slot << 24;
+  }
+  if (rt_kind && mat::survey_on()) survey_draw(g, pc, rt_kind == 1, nind, stages, material);
   // Reserve all ring space of this draw together: a flush inside a later reservation would reset
   // the rings under the earlier ones.
   if (!fits(v.vtx, vbytes, sizeof(HostVertex)) || !fits(v.idx, v.indices.size() * 4, 4) ||
@@ -1220,6 +1492,7 @@ Image make_general_image(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags u
 // The copy texture a texture lookup can use instead of guest memory (nullptr: use guest memory;
 // pending copies the lookup overlaps are resolved first).
 CopyTex* copy_for_texture(uint32_t addr, uint32_t w, uint32_t h, uint32_t fmt, uint32_t levels, bool pal, uint32_t bytes) {
+  if (v.inflight && v.inflight->done.load(std::memory_order_acquire)) reap_done();  // no wait: it is served
   auto it = v.copytex.find(copy_key(addr, w, h));
   CopyTex* ct = it == v.copytex.end() ? nullptr : &it->second;
   bool compat = ct && levels == 1 && !pal && tex_bits(fmt) && tex_bits(fmt) == copy_bits(ct->cfmt) &&
@@ -1480,6 +1753,43 @@ std::condition_variable g_cq_cv, g_cq_idle;
 std::deque<Batch*> g_cq;
 uint32_t g_cq_open = 0;  // queued or being served
 void (*g_prev_tok)(uint16_t, bool) = nullptr;
+std::atomic<uint64_t> g_frames_handed{0}, g_frames_written{0};  // Vk::defer: frames given to / written by the thread
+
+// Reflections: the finished picture's average colour, for rays that see nothing. Called where the
+// XFB pixels are at hand: the command processor's thread, or the completion thread for a frame
+// handed over (WRC_FRAME_DEFER; rt::set_ambient may be called from either).
+void refl_ambient(const uint32_t* px, uint32_t w, uint32_t h) {
+  if (!v.rt_mat || w <= 64 || h <= 64) return;
+  uint64_t sum[3] = {}, n = 0;
+  for (uint32_t y = h / 4; y < h * 3 / 4; y += 4)
+    for (uint32_t x = w / 6; x < w * 5 / 6; x += 4, ++n) {
+      const uint32_t c = px[size_t(y) * w + x];
+      sum[0] += c & 255, sum[1] += (c >> 8) & 255, sum[2] += (c >> 16) & 255;
+    }
+  const float avg[3] = {float(double(sum[0]) / double(n) / 255.0), float(double(sum[1]) / double(n) / 255.0),
+                        float(double(sum[2]) / double(n) / 255.0)};
+  rt::set_ambient(avg);
+}
+
+// The end of a frame for the world-pass bookkeeping (command processor's thread, also for a frame
+// handed over): this frame's opaque draw counts become the previous frame's.
+void world_frame_end() {
+  std::memcpy(v.world_prev_n, v.world_n, sizeof v.world_n);
+  std::memset(v.world_n, 0, sizeof v.world_n);
+  v.world_pass_i = 0;
+  // Development, single-frame replays (no previous frame): WRC_RT_WORLD_PREV=<n> stands in for the
+  // previous frame's opaque draw count of every pass, so that an early blended draw does not end it.
+  static const char* const prev_env = std::getenv("WRC_RT_WORLD_PREV");
+  if (prev_env)
+    for (uint32_t& n : v.world_prev_n) n = uint32_t(std::atoi(prev_env));
+  if (mat::survey_on()) mat::survey_frame(v.frame);
+  if (v.rt_mat) rt::note_frame();
+}
+
+void log_xfb_hash(uint64_t n, const uint32_t* px, uint32_t w, uint32_t h) {
+  log_write(LogLevel::Info, "renderer: XFB copy %llu, %ux%u, pixel hash %016llX", (unsigned long long)n, w, h,
+            (unsigned long long)hash64(reinterpret_cast<const uint8_t*>(px), size_t(w) * h * 4));
+}
 
 void completion_thread() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -1493,42 +1803,157 @@ void completion_thread() {
     }
     if (b->fence) VKCHECK(vkWaitForFences(v.dev, 1, &b->fence, VK_TRUE, UINT64_MAX));
     copy_out_data(b->copies, b->hashes, b->tile_ok, b->tile_bad);
-    if (g_prev_tok) g_prev_tok(b->token, b->irq);
+    if (b->frame) {  // a frame handed over at its XFB copy: the picture goes to guest memory
+      const uint32_t* px = reinterpret_cast<const uint32_t*>(v.readback.map + b->xfb_off);
+      if (v.xfb_hook) v.xfb_hook(px, b->xfb_w, b->xfb_h);
+      refl_ambient(px, b->xfb_w, b->xfb_h);
+      if (v.xfb_hash) log_xfb_hash(b->xfb_n, px, b->xfb_w, b->xfb_h);
+      write_xfb(px, b->xfb_w, b->xfb_h, b->xfb_dest, b->xfb_stride, b->xfb_yscale);
+    } else if (g_prev_tok) {
+      g_prev_tok(b->token, b->irq);
+    }
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
     b->latency_ms = double(t1.QuadPart - b->t0.QuadPart) * 1000.0 / double(g_qpf.QuadPart);
     {
       std::lock_guard<std::mutex> lk(g_cq_mu);
       --g_cq_open;
+      if (b->frame) g_frames_written.fetch_add(1, std::memory_order_release);
+      b->done.store(true, std::memory_order_release);
     }
     g_cq_idle.notify_all();
   }
 }
 
-// Waits until every deferred token has been delivered and takes over its results.
+// CP thread: takes over a batch the completion thread has served.
+void reap(Batch* b) {
+  copy_out_book(b->copies, b->hashes, false);
+  v.tile_ok += b->tile_ok;
+  v.tile_bad += b->tile_bad;
+  if (b->frame) {
+    add_gpu_time(b->set * Vk::kCmds, b->ncmds);
+    if (v.rt_on) rt::collect();  // its passes are done: the scene buffers are free again
+    if (v.inflight == b) v.inflight = nullptr;
+  } else {
+    v.tok_ms += b->latency_ms;
+    v.tok_ms_max = std::max(v.tok_ms_max, b->latency_ms);
+  }
+  if (b->fence) v.free_fences.push_back(b->fence);
+  delete b;
+}
+
+// Waits until every deferred token has been delivered (and a frame in flight written to guest
+// memory) and takes over the results.
 void drain_completions() {
   if (v.batches.empty()) return;
   {
     std::unique_lock<std::mutex> lk(g_cq_mu);
     g_cq_idle.wait(lk, [] { return g_cq_open == 0; });
   }
-  for (Batch* b : v.batches) {
-    copy_out_book(b->copies, b->hashes, false);
-    v.tile_ok += b->tile_ok;
-    v.tile_bad += b->tile_bad;
-    v.tok_ms += b->latency_ms;
-    v.tok_ms_max = std::max(v.tok_ms_max, b->latency_ms);
-    if (b->fence) v.free_fences.push_back(b->fence);
-    delete b;
-  }
+  for (Batch* b : v.batches) reap(b);
   v.batches.clear();
   ++v.frame;  // guest memory changed: texture contents are checked again
+}
+
+// Takes over the batches already served, oldest first, without waiting. (No ++v.frame: a texture
+// lookup over one of these copies before this point has drained them, and one after it has not
+// been checked in this frame yet.)
+void reap_done() {
+  size_t n = 0;
+  while (n < v.batches.size() && v.batches[n]->done.load(std::memory_order_acquire)) reap(v.batches[n++]);
+  v.batches.erase(v.batches.begin(), v.batches.begin() + n);
+}
+
+// The frame in flight has left the GPU and is in guest memory (waits if not), and is taken over.
+void settle_frame() {
+  Batch* b = v.inflight;
+  if (!b) return;
+  if (!b->done.load(std::memory_order_acquire)) {
+    Scoped timer(kFlush);
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    {
+      std::unique_lock<std::mutex> lk(g_cq_mu);
+      g_cq_idle.wait(lk, [b] { return b->done.load(std::memory_order_acquire); });
+    }
+    QueryPerformanceCounter(&t1);
+    ++v.n_settle_waits;
+    v.settle_ms += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(g_qpf.QuadPart);
+  }
+  reap_done();
+}
+
+// Vk::defer, at the frame's XFB copy (its commands are recorded): everything recorded goes to the
+// GPU with a fence and to the completion thread, and the next frame records into the other half
+// of the rings. False: no fence left, the caller waits as usual.
+bool frame_handover(VkDeviceSize off, uint32_t w, uint32_t h, uint32_t dest, uint32_t stride, uint32_t yscale) {
+  settle_frame();  // the other half is the frame before's
+  if (v.free_fences.empty()) return false;
+  VkFence fence = v.free_fences.back();
+  v.free_fences.pop_back();
+  VKCHECK(vkResetFences(v.dev, 1, &fence));
+  begin_cmd();
+  end_rendering();
+  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
+  VKCHECK(vkEndCommandBuffer(v.cmd));
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1;
+  si.pCommandBuffers = &v.cmd;
+  {
+    Scoped ts(kSubmit);
+    std::lock_guard<std::mutex> lk(queue_mutex());
+    VKCHECK(vkQueueSubmit(v.queue, 1, &si, fence));
+  }
+  Batch* b = new Batch;
+  b->frame = true;
+  b->fence = fence;
+  b->copies.swap(v.pending);
+  b->xfb_off = off;
+  b->xfb_w = w, b->xfb_h = h, b->xfb_dest = dest, b->xfb_stride = stride, b->xfb_yscale = yscale;
+  b->xfb_n = v.xfb_copies;
+  b->set = v.fset;
+  b->ncmds = v.cmd_i + 1;
+  QueryPerformanceCounter(&b->t0);
+  v.batches.push_back(b);
+  v.inflight = b;
+  g_frames_handed.fetch_add(1, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lk(g_cq_mu);
+    g_cq.push_back(b);
+    ++g_cq_open;
+  }
+  g_cq_cv.notify_one();
+  // the next frame: the other half
+  v.fset ^= 1;
+  v.cmd_base = v.fset * Vk::kCmds;
+  v.cmd_i = 0;
+  v.recording = false;
+  for (Buffer* r : {&v.vtx, &v.idx, &v.xf, &v.bp, &v.upload, &v.readback}) {
+    r->lo = v.fset ? r->size / 2 : 0;
+    r->hi = r->lo + r->size / 2;
+    r->used = r->lo;
+  }
+  v.rb_used = v.readback.lo;
+  v.xf_dirty = true;
+  v.have_bp = false;
+  ++v.n_handed;
+  return true;
 }
 
 // A token: its pending copies and the token itself go to the completion thread. False: the caller
 // takes the waiting path.
 bool defer_token(uint16_t token, bool irq) {
   if (!v.completion || !g_prev_tok) return false;
+  if (v.inflight) {
+    reap_done();  // a frame already written does not hold the token back
+    // Only the frame handed over is in flight and the token has no copies of its own: answered
+    // now, like the frame-end draw done before it (the game's first token of a frame must not
+    // arrive late, see the draw-done hook).
+    if (v.pending.empty() && v.batches.size() == 1 && v.batches[0] == v.inflight) {
+      g_prev_tok(token, irq);
+      return true;
+    }
+  }
   if (v.pending.empty() && v.batches.empty()) return false;  // nothing to wait for: deliver now
   VkFence fence = VK_NULL_HANDLE;
   if (!v.pending.empty()) {
@@ -1538,7 +1963,7 @@ bool defer_token(uint16_t token, bool irq) {
     VKCHECK(vkResetFences(v.dev, 1, &fence));
     begin_cmd();  // nothing open: an empty buffer carries the fence
     end_rendering();
-    vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * v.cmd_i + 1);
+    vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
     VKCHECK(vkEndCommandBuffer(v.cmd));
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
@@ -1580,17 +2005,17 @@ void resolve_all(int reason) {
   v.tile_bad += bad;
   copy_out_book(v.pending, hashes, true);
   v.pending.clear();
-  v.rb_used = 0;
+  v.rb_used = v.readback.lo;
   ++v.frame;  // guest memory changed: texture contents are checked again
 }
 
 VkDeviceSize rb_reserve(VkDeviceSize n) {
   VkDeviceSize off = (v.rb_used + 255) & ~VkDeviceSize(255);
-  if (off + n > v.readback.size) {
+  if (off + n > v.readback.hi) {
     if (!v.batches.empty()) ++v.waits[kWaitFull];
     drain_completions();  // batches in flight still read the ring
     resolve_all(kWaitFull);
-    off = 0;
+    off = v.readback.lo;
   }
   v.rb_used = off + n;
   return off;
@@ -1932,7 +2357,11 @@ void on_efb_copy(uint32_t c) {
     return;
   }
   ++v.xfb_copies;
-  if (v.pending.empty()) {
+  // Vk::defer: no wait here. (A frame with a full-resolution screenshot or the brightness hook
+  // takes the waiting path: both read the picture on this thread.)
+  const bool handed = v.defer && !hires_shot && !v.bright_hook && frame_handover(off, w, h, dest, stride, g.bp[0x4E] & 0x1FF);
+  if (handed) {
+  } else if (v.pending.empty()) {
     ++v.waits[kWaitXfb];
     flush_probed(kWaitXfb);
   } else {
@@ -1998,6 +2427,23 @@ void on_efb_copy(uint32_t c) {
       v.n_depth_gpu = 0;
     }
     if (v.rt_on) k += rt::stats_line(buf + k, sizeof buf - k);
+    if (gx::hooks().cp_times && frames) {  // who waits for whom: the CP for commands, the game for FIFO space
+      static double last_idle = 0, last_stall = 0;
+      double idle = 0, stall = 0;
+      gx::hooks().cp_times(&idle, &stall);
+      k += std::snprintf(buf + k, sizeof buf - k, " | per frame: CP thread without commands %.2f ms, game waiting for FIFO space %.2f ms",
+                         (idle - last_idle) / frames, (stall - last_stall) / frames);
+      last_idle = idle;
+      last_stall = stall;
+    }
+    if (v.defer) {
+      k += std::snprintf(buf + k, sizeof buf - k,
+                         " | frames in flight: %llu handed over, %llu frame-end draw dones answered early (after %.2f ms per frame for the frame's tokens), waited for the frame before %llu times (%.2f ms per frame)",
+                         (unsigned long long)v.n_handed, (unsigned long long)v.n_early_done, frames ? v.token_wait_ms / frames : 0.0,
+                         (unsigned long long)v.n_settle_waits, frames ? v.settle_ms / frames : 0.0);
+      v.n_handed = v.n_early_done = v.n_settle_waits = 0;
+      v.settle_ms = v.token_wait_ms = 0;
+    }
     if (v.n_tok_deferred) {
       k += std::snprintf(buf + k, sizeof buf - k, " | tokens without a CP wait %llu (interrupt after %.2f ms, max %.1f)",
                          (unsigned long long)v.n_tok_deferred, v.tok_ms / double(v.n_tok_deferred), v.tok_ms_max);
@@ -2046,7 +2492,15 @@ void on_efb_copy(uint32_t c) {
     last = now;
     last_frames = v.stats.efb_copies;
   }
+  if (handed) {  // the completion thread does the rest once the GPU has the picture
+    v.world = 0;
+    world_frame_end();
+    ++v.frame;
+    return;
+  }
   if (v.xfb_hook) v.xfb_hook(px, w, h);
+  refl_ambient(px, w, h);
+  if (v.xfb_hash) log_xfb_hash(v.xfb_copies, px, w, h);
   if (v.bright_hook && w > 64 && h > 64) {  // middle of the picture, away from the HUD
     uint64_t sum = 0, n = 0;
     for (uint32_t y = h / 4; y < h * 3 / 4; y += 4)
@@ -2059,7 +2513,8 @@ void on_efb_copy(uint32_t c) {
   }
   write_xfb(px, w, h, dest, stride, g.bp[0x4E] & 0x1FF);
   v.world = 0;  // the next frame's world pass is looked for again
-  v.rb_used = 0;
+  world_frame_end();
+  v.rb_used = v.readback.lo;
   ++v.frame;  // texture content is checked again once per frame
 }
 
@@ -2080,6 +2535,8 @@ uint32_t renderer_scale() { return v.scale; }
 void rt_ao_toggle() { rt::toggle(); }
 void rt_gi_toggle() { rt::toggle_gi(); }
 void rt_shadows_toggle() { rt::toggle_shadows(); }
+void rt_refl_toggle() { rt::toggle_refl(); }
+void rt_refl_debug() { rt::cycle_refl_debug(); }
 
 bool renderer_init(std::string* err) {
   QueryPerformanceFrequency(&g_qpf);
@@ -2177,6 +2634,11 @@ bool renderer_init(std::string* err) {
   if (rt::requested() && rt::device_support(v.phys)) {
     v.rt_on = true;
     v.rt_share = rt::shadows_requested();
+    v.rt_mat = rt::refl_requested();
+    v.mat_on = v.rt_mat || mat::survey_on();
+    if (v.mat_on) mat::load_tables();
+    if (const char* e = std::getenv("WRC_RT_WORLD_PREV"))  // see the XFB copy: the first frame has no previous one
+      for (uint32_t& n : v.world_prev_n) n = uint32_t(std::atoi(e));
     f12.bufferDeviceAddress = VK_TRUE;
     f2.features.independentBlend = VK_TRUE;  // the normals target is never blended
     rt::device_enable(dexts, &f13.pNext);
@@ -2211,9 +2673,18 @@ bool renderer_init(std::string* err) {
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   pci.queueFamilyIndex = v.qfam;
   VKCHECK(vkCreateCommandPool(v.dev, &pci, nullptr, &v.pool));
+  // WRC_FRAME_DEFER=1 (Vk::defer): needs the completion thread and the plain GPU copy path.
+  if (const char* e = std::getenv("WRC_FRAME_DEFER"); e && *e == '1') {
+    const char* c = std::getenv("WRC_COMPLETION");
+    const char* t = std::getenv("WRC_EFB_GPU_TEX");
+    v.defer = !(c && *c == '0') && !(t && (*t == '0' || !std::strcmp(t, "check")));
+    if (!v.defer) log_write(LogLevel::Warn, "renderer: WRC_FRAME_DEFER=1 ignored (it needs WRC_COMPLETION and WRC_EFB_GPU_TEX at their defaults)");
+  }
+  if (const char* e = std::getenv("WRC_XFB_HASH")) v.xfb_hash = *e == '1';
+  const uint32_t halves = v.defer ? 2 : 1;  // rings and command buffers: one half per frame in flight
   VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   cai.commandPool = v.pool;
-  cai.commandBufferCount = Vk::kCmds;
+  cai.commandBufferCount = halves * Vk::kCmds;
   VKCHECK(vkAllocateCommandBuffers(v.dev, &cai, v.cmds));
   v.cmd = v.cmds[0];
   if (const char* e = std::getenv("WRC_EARLY_SUBMIT")) v.early = *e != '0';
@@ -2222,7 +2693,7 @@ bool renderer_init(std::string* err) {
   {
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    qi.queryCount = 2 * Vk::kCmds;
+    qi.queryCount = 2 * halves * Vk::kCmds;
     VKCHECK(vkCreateQueryPool(v.dev, &qi, nullptr, &v.ts_pool));
     VkPhysicalDeviceProperties pp;
     vkGetPhysicalDeviceProperties(v.phys, &pp);
@@ -2270,13 +2741,15 @@ bool renderer_init(std::string* err) {
   v.vs = shader(gx_uber_vert, sizeof gx_uber_vert);
   v.fs = shader(gx_uber_frag, sizeof gx_uber_frag);
 
-  v.vtx = make_buffer(kVertexRing, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-  v.idx = make_buffer(kIndexRing, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-  v.xf = make_buffer(kXfRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-  v.bp = make_buffer(kBpRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-  v.upload = make_buffer(kUploadRing, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+  v.vtx = make_buffer(halves * kVertexRing, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+  v.idx = make_buffer(halves * kIndexRing, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+  v.xf = make_buffer(halves * kXfRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  v.bp = make_buffer(halves * kBpRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  v.upload = make_buffer(halves * kUploadRing, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
   // readback ring: every texture copy of a frame until the next resolve (16 MB = 11 full-EFB copies)
-  v.readback = make_buffer(16u << 20, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+  v.readback = make_buffer(halves * (16u << 20), VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+  if (v.defer)  // each frame gets one half, of the usual size
+    for (Buffer* r : {&v.vtx, &v.idx, &v.xf, &v.bp, &v.upload, &v.readback}) r->hi = r->size / 2;
   v.check = make_buffer(VkDeviceSize(kEfbW) * kEfbH * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
   if (const char* e = std::getenv("WRC_EFB_GPU_TEX")) v.gpu_tex = std::strcmp(e, "check") == 0 ? 2 : (*e == '0' ? 0 : 1);
   {
@@ -2463,7 +2936,7 @@ bool renderer_init(std::string* err) {
   if (const char* e = std::getenv("WRC_SHOT_HIRES")) v.shot_every = std::strtoull(e, nullptr, 10);
   if (v.rt_on) {
     v.vs_g = shader(gx_uber_g_vert, sizeof gx_uber_g_vert);
-    v.fs_g = shader(gx_uber_g_frag, sizeof gx_uber_g_frag);
+    v.fs_g = v.rt_mat ? shader(gx_uber_m_frag, sizeof gx_uber_m_frag) : shader(gx_uber_g_frag, sizeof gx_uber_g_frag);
     rt::init({v.phys, v.dev, v.scale, kEfbW, kEfbH, v.efb_color.img, v.efb_depth.img, v.efb_color.view, v.efb_depth.view, v.dsl,
               v.set},
              v.cmd);
@@ -2486,9 +2959,11 @@ bool renderer_init(std::string* err) {
   g_prev_tok = h.token;
   if (const char* e = std::getenv("WRC_COMPLETION")) v.completion = *e != '0';
   if (!v.gpu_tex) v.completion = false;  // the old copy path waits per copy anyway
+  if (v.defer)
+    log_write(LogLevel::Info, "renderer: frames in flight (WRC_FRAME_DEFER=1): no GPU wait at the XFB copy, the frame-end draw done is answered at once");
   if (v.completion) {
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    for (int i = 0; i < 32; ++i) {
+    for (int i = 0; i < (v.defer ? 64 : 32); ++i) {
       VkFence f;
       VKCHECK(vkCreateFence(v.dev, &fi, nullptr, &f));
       v.free_fences.push_back(f);
@@ -2496,6 +2971,34 @@ bool renderer_init(std::string* err) {
     std::thread(completion_thread).detach();
   }
   h.draw_done = [] {
+    // Vk::defer: the draw done that ends the frame (the game sends it right after the XFB copy and
+    // sleeps until it is answered; nothing was recorded since the hand-over and no token is
+    // queued behind the frame) is answered now, while the GPU still works on the frame's last
+    // part. Its trailing texture copies and the XFB reach guest memory a few ms later; a later
+    // draw done, and a later token with copies of its own, still wait for them.
+    // The frame's own tokens are answered first, in order: the engine numbers its tokens from 0 in
+    // every frame and compares them by value (its dynamic-geometry allocator, 0x800F191C /
+    // 0x80112D6C), so a token of this frame arriving after the game has started the next one
+    // releases memory still in use and then hangs the allocator (run defer-on1).
+    if (v.inflight && !v.recording && v.cmd_i == 0 && v.pending.empty() && v.batches.back() == v.inflight) {
+      if (v.batches.size() > 1) {
+        Batch* last_token = v.batches[v.batches.size() - 2];
+        if (!last_token->done.load(std::memory_order_acquire)) {
+          Scoped timer(kFlush);
+          LARGE_INTEGER t0, t1;
+          QueryPerformanceCounter(&t0);
+          {
+            std::unique_lock<std::mutex> lk(g_cq_mu);
+            g_cq_idle.wait(lk, [last_token] { return last_token->done.load(std::memory_order_acquire); });
+          }
+          QueryPerformanceCounter(&t1);
+          v.token_wait_ms += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(g_qpf.QuadPart);
+        }
+      }
+      ++v.n_early_done;
+      if (prev_dd) prev_dd();
+      return;
+    }
     drain_completions();  // earlier tokens are delivered first
     resolve_all(kWaitSync);
     if (prev_dd) prev_dd();
@@ -2522,9 +3025,20 @@ bool renderer_init(std::string* err) {
 
 void renderer_shutdown() {
   if (!v.dev) return;
+  mat::survey_write();
   resolve_all(kWaitSync);
   flush();
+  if (v.defer) drain_completions();  // a frame in flight with nothing recorded after it
   vkDeviceWaitIdle(v.dev);
+}
+
+// Any thread: returns once every frame handed over so far (WRC_FRAME_DEFER) is in guest memory.
+// For readers of the guest-memory XFB (VI scanout to screenshots / the GDI window).
+void renderer_xfb_settle() {
+  const uint64_t want = g_frames_handed.load(std::memory_order_acquire);
+  if (g_frames_written.load(std::memory_order_acquire) >= want) return;
+  std::unique_lock<std::mutex> lk(g_cq_mu);
+  g_cq_idle.wait(lk, [want] { return g_frames_written.load(std::memory_order_acquire) >= want; });
 }
 
 }  // namespace wrc::gpu

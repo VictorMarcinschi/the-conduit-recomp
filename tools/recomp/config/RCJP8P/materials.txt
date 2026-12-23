@@ -1,0 +1,120 @@
+# Materials for ray-traced reflections (runtime/gpu/materials.cpp, docs/GX_RCJP8P.md
+# "Ray-traced reflections"). One line per base texture; nothing reflects without a line here:
+#   <content hash, 16 hex digits> <class> [reflectance 0-1] [roughness 0-1]
+# Classes: matte painted floor metal glass emissive. Reflectance and roughness default per class.
+# The hash is the texture's content hash as the material survey prints it (WRC_MAT_SURVEY=1:
+# <run>/materials/survey.csv and tex_<hash>.png). Hashes and numbers only: nothing from the disc.
+# A file named by WRC_MATERIALS is read after this table and wins.
+# Stone (marble, granite, terrazzo) is always "floor", never "painted": it mirrors where it faces
+# up and nowhere else. The same textures cover walls, plinths and stairs, and the verdict
+# on those (live run visrefl6, 04_01) was: stone walls do not reflect.
+
+# Corrections from the first survey (12 levels' opening areas, 2026-11-14): textures the grey /
+# shaded rules take for floors or paint that are not.
+21e0001ab9af2cda matte   # rubble (01_01)
+ddb8d4da4241d4bb matte   # rubble (01_01)
+49d1e2d00ec5a1b0 matte   # track bed: gravel and rails (01_01)
+d745e70430d0a295 matte   # dry grass (01_01)
+e417521c15410d0c matte   # dry grass (01_01)
+6ab0753c852c4726 matte   # wooden planks (01_01)
+b8c383f97d28984c matte   # clouds (01_01)
+7c26ecc50fb8ad8b matte   # rock face (01_01)
+d55a05931086d243 matte   # skin (02_01)
+
+# Level 02_01 (airport), after the live runs of 2026-11-14: the floor there is carpet.
+e24e918d51395c54 matte   # carpet, dark grey
+415b76d6ee58980a matte   # carpet, black / white speckle
+2351ad63227f99ce matte   # carpet, brown
+7b0c2780a159f668 matte   # carpet, red-brown
+1e7cd9c48c203f13 matte   # carpet, grey
+01647cc374e718ba matte   # woven dark fabric: bags, seat cushions
+
+# Metal (never inferred): textures that are plainly metal in the survey sheets.
+0c16c36fb3ed0018 metal 0.30 0.10   # corrugated shutter (01_01)
+f250044c8ad32156 metal 0.30 0.08   # steel cabinet doors (01_01)
+39c454321e3117ce metal 0.30 0.08   # electrical cabinets (01_01)
+dfada576bf15503a metal 0.30 0.10   # galvanised panel with a gauge (01_01)
+5b2a8512e5d02fbb metal 0.30 0.05   # metal trim, also the security gate's panels (02_01)
+b21f88b8521aca95 painted 0.10 0.03 # car body (01_01)
+
+# Review of 2026-11-14: 43 start points surveyed (799 base textures), 623 candidates looked at on
+# contact sheets, each entry checked by eye. Metal: bare or brushed metal, chrome, brass, shutters.
+# Floor: polished stone or wood, reflecting only where it faces up (floors, table tops). Painted:
+# polished stone on walls, varnished wood, car bodies, glazed panels. Matte: what the rules would
+# otherwise let reflect.
+
+526ae245b609cc3c metal 0.30 0.08     # aluminium panels with a green stripe (01_01)
+ae455c083d164794 metal 0.30 0.08     # aluminium panels with a green stripe (01_03)
+0d09902460bd7c68 metal 0.30 0.08     # aluminium panels with a green stripe (03)
+8126c60c6d39df6b metal 0.25 0.12     # blue-grey metal wall with lights (08)
+1b841cd91dd68791 metal 0.40 0.08     # brass fluting (04)
+e01b51b1a5f990db metal 0.30 0.10     # brushed steel panels (06_05)
+a819cd9e8975b424 metal 0.35 0.08     # brushed steel strip (02)
+fdc155d4e37164ea metal 0.30 0.10     # corrugated steel sheet
+1cf37a7dc7a29812 metal 0.30 0.08     # electrical cabinets (variant)
+c162228bd76cb7b6 metal 0.30 0.10     # galvanised panel with a gauge (variant)
+6af70c46dba3557a metal 0.30 0.10     # machined metal parts (02_02)
+a6319b44b3233a5d metal 0.45 0.06     # polished brass bands (01_04)
+ad78558cdc85ed54 metal 0.45 0.06     # polished brass bands (07_13)
+a263cf0e37c47742 metal 0.50 0.05     # polished chrome bands (01_04)
+1fa86eba4637cbf8 metal 0.40 0.06     # polished steel tube (04_12)
+2148692f7fcb3f67 metal 0.30 0.12     # ribbed light metal (05_01)
+269e1f3d98f6f636 metal 0.25 0.15     # ribbed steel treads (02_08)
+50ad51f7a4e744cf metal 0.25 0.12     # riveted blue-grey metal wall panels (08)
+bec73cfccd34800c metal 0.25 0.15     # riveted steel plate
+1560b99e88d6ec02 metal 0.30 0.12     # riveted steel plates (03_10)
+5356bd3ce1d88825 metal 0.30 0.10     # roller shutter (07_01)
+feffbc62a6691a93 metal 0.30 0.10     # roller shutter (07_01)
+7c3cff19ff4ce686 metal 0.30 0.10     # roller shutter, dark (07_01)
+cf840caa2bb0c81b metal 0.45 0.06     # stainless steel drawer unit (04)
+2dcbe80a6d5d10a7 metal 0.25 0.12     # steel cabinet doors (04)
+44d27658c819bc55 metal 0.30 0.12     # steel diamond plate (04_12)
+fd71a8dc67604dcf metal 0.25 0.12     # steel door with a mesh window (01_01, 07_10)
+c389aafd4985d10f metal 0.25 0.12     # steel duct with bolts (03)
+1336068e5e82791c metal 0.25 0.12     # steel hatch plate (06_05)
+03a3e7efa62ef19f metal 0.25 0.12     # steel louvre
+086131792dfd8b40 metal 0.25 0.12     # steel pipes with flanges (08)
+6438614b8f075059 metal 0.25 0.12     # steel plate with a mesh window (03)
+
+86f45f5534cb1286 floor 0.06 0.05     # brown / pale marble checker tiles (05)
+d0848ce796478b91 floor 0.07 0.05     # dark polished granite (06_05)
+6079a11863ca450a floor 0.07 0.05     # green marble with a white border (04_12)
+dfc613295178ee12 floor 0.06 0.05     # navy / pale marble checker tiles (06_05)
+95dd724ba2663ea5 floor 0.06 0.05     # pale grey marble (05, 06)
+12dc28db264c2236 floor 0.05 0.05     # polished dark red wood (05_03)
+8750a5e60bbd6210 floor 0.06 0.05     # polished wood top (05_03)
+2bdb3c01437bb44b floor 0.05 0.05     # polished wood, two tones (05_12)
+8769ab196180582e floor 0.05 0.05     # slate-blue floor tiles (06_11, 06_14)
+7d660a89009a1ad7 floor 0.05 0.05     # smooth grey floor tiles (06_11, 06_14)
+
+92c141734594a201 painted 0.10 0.04   # aircraft hull, painted (02)
+9c1652c496d80142 floor 0.06 0.05     # beige marble tiles (04)
+ceb14cff56dd53ad floor 0.07 0.05     # black marble with white veins (05)
+750a34bacd8e5b9c floor 0.06 0.05     # brown marble tiles (04_01)
+2938d37d06893a49 painted 0.10 0.03   # car body, dark (06_02)
+795d469a5317dc1e painted 0.10 0.03   # car body, dark blue (07_01)
+5f112eec118285c8 painted 0.10 0.03   # car body, red (07_01)
+1051a2765e8d0296 painted 0.10 0.03   # car body, silver (06_02)
+c5ff07ea525a02d3 painted 0.10 0.03   # car body, silver (07_01)
+96fbfb454c9651d9 painted 0.08 0.02   # cracked dark screen glass (03_04)
+027d8ac86ecd65b5 floor 0.06 0.05     # dark green polished granite (05_01)
+2af81d0644e9a1f0 floor 0.07 0.05     # dark polished granite (07_04)
+041c20f29a76cf76 painted 0.08 0.03   # dark teal glazed panels (07_10)
+0186ca3537a7bb62 floor 0.07 0.05     # green marble with a wreath (04_06)
+5db28b324aabc998 floor 0.06 0.05     # marble mosaic floor (04_01)
+52d6ea7593f5aa84 floor 0.06 0.05     # orange terrazzo (04_01)
+773efe8adcd54818 floor 0.06 0.05     # pink-brown marble (04_12)
+0c609c8568a2cc1d painted 0.04 0.10   # varnished red wood (04)
+28f167caace72b19 painted 0.04 0.10   # varnished wood (04)
+8dd56c6be7ab11d3 painted 0.04 0.10   # varnished wood (04)
+595bc4bc5a067705 painted 0.04 0.10   # varnished wood wainscot (05)
+d93f47b68ba6617b painted 0.08 0.04   # white panels with cyan lights (04)
+f67c18297ef774e8 floor 0.06 0.05     # yellow marble tiles (05_03)
+
+0e4f76c970d56b53 matte               # concrete panel with vents (06)
+776ccfc6c10aa6d1 matte               # cracked concrete
+f9bd2df5c4ae53d1 matte               # dark speckled belt / rubber (02_08)
+f6dd05d37b91b8ff matte               # grey-blue stone (04_21)
+fe15f0779def2e9d matte               # light cinder blocks (04_06)
+6ff7c4fef3547d5d matte               # old rusty metal
+e3414953b4a558e3 matte               # pale plaster (03_16)

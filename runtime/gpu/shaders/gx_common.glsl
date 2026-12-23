@@ -17,6 +17,7 @@ layout(push_constant, scalar) uniform Push {
   uint tex[8];       // per texture map: descriptor index (bits 0-15, 0xFFFF: none), image scale
                      // against the guest size (bits 16+, 0 = 1: EFB copies at the internal resolution)
   uint rt_light;     // ray-traced shadows: 1 + index of the draw's local light in the frame's list, 0 none
+  uint rt_mat;       // ray-traced reflections: the draw's material (gpu/materials.h pack: reflectance | roughness << 8 | (class | 8 from the table) << 16 | position matrix slot << 24)
 } pc;
 
 uint TEXI(uint m) { return pc.tex[m] & 0xFFFFu; }

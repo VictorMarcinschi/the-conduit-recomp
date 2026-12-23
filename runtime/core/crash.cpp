@@ -29,7 +29,10 @@ void dump_cpu(const CPU& c) {
               c.r[i + 2], i + 3, c.r[i + 3]);
 }
 
+thread_local bool t_skip = false;  // crash_handler_skip_this_thread
+
 LONG CALLBACK handler(EXCEPTION_POINTERS* ep) {
+  if (t_skip) return EXCEPTION_CONTINUE_SEARCH;
   DWORD code = ep->ExceptionRecord->ExceptionCode;
   const char* what = name_of(code);
   if (!what) return EXCEPTION_CONTINUE_SEARCH;
@@ -54,6 +57,8 @@ LONG CALLBACK handler(EXCEPTION_POINTERS* ep) {
   return EXCEPTION_CONTINUE_SEARCH;
 }
 }  // namespace
+
+void crash_handler_skip_this_thread() { t_skip = true; }
 
 void crash_handler_install() {
   AddVectoredExceptionHandler(1, handler);

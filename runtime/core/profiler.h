@@ -8,5 +8,8 @@ namespace wrc {
 
 // Call on the thread to sample. Does nothing without WRC_PROFILE.
 void profiler_start(const char* out_path);
+// WRC_PROFILE_THREAD=<name> samples another thread instead of the game thread: that thread calls
+// this with its name ("cp": the GX command processor, which records the renderer's draws).
+void profiler_start_thread(const char* name);
 
 }  // namespace wrc

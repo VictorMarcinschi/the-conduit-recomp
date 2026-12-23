@@ -92,6 +92,13 @@ build/debug/wrc_recomp.exe generate gamedata/extracted/DATA/sys/main.dol tools/r
 | Indirect jumps (`bctr`, not a table) / indirect calls (`bctrl`, `blrl`) | 296 / 8,466, all through `dispatch()` |
 | Untranslated instructions | 0 (`eciwx` / `ecowx` would fail loudly; the game has none) |
 
+HLE config (`hle.txt`, one `<address> <name>` per line): the function is replaced by
+`wrc::hle::<name>(CPU&)`. A third word **`wrap`** (2026-11-14) keeps the original as
+`f_<addr>_orig` and makes `f_<addr>` call `bool wrc::hle::<name>(CPU&)` first: `true` = handled
+(returns to the caller), `false` = the original runs. For hooks on functions the game calls
+directly (`bl`), which `register_native` cannot intercept (it only sees calls through the
+dispatcher). First use: the strat VM's set-property function 0x8009E0AC (docs/STRATS_RCJP8P.md).
+
 Shape of the output (`tools/recomp/src/codegen.cpp`, runtime contract `runtime/cpu/guest.h`):
 - One `void f_XXXXXXXX(CPU&)` per guest function; internal branches are `goto`s to labels
   emitted only where something branches; `bl` is a direct call; `b` to another function is a

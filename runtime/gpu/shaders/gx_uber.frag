@@ -7,7 +7,7 @@
 // per stage), 0x25 / 0x26 coordinate scales, 0x06-0x0E three 2x3 matrices (11-bit 1.10 entries,
 // scale 2^(s - 17)), 0x10 + stage IND_CMD (bt, format, bias, bump alpha, matrix, wraps, add
 // previous). Offsets are in 1/128 texel of the stage's texture.
-// Not yet: fog, Z textures, bump alpha (logged by the renderer).
+// Not yet: bump alpha (logged by the renderer).
 #extension GL_GOOGLE_include_directive : require
 #include "gx_common.glsl"
 
@@ -24,6 +24,11 @@ layout(location = 1) out vec4 out_normal;
 // over the result with them), A the light's number in the frame's list / 255 (0: no local light)
 layout(location = 12) in vec3 in_rest;
 layout(location = 2) out vec4 out_share;
+#ifdef WRC_MAT
+// fourth target (ray-traced reflections; its own shader variant, so that runs without them do not
+// pay for the target): the draw's material, R reflectance looking straight on, G roughness, B class (+ 8: from the table), A the draw's position matrix slot
+layout(location = 3) out vec4 out_mat;
+#endif
 #endif
 
 ivec4 reg_pair(uint lo, uint hi) {  // lo: R (0-10) A (12-22), hi: B (0-10) G (12-22), signed 11 bit
@@ -109,7 +114,7 @@ void main() {
     vec2 uv = (t.z != 0.0 ? t.xy / t.z : t.xy) / vec2(float(1u << (ss & 15u)), float(1u << ((ss >> 4) & 15u)));
     if (TEXI(imap) != 0xFFFFu) indtex[i] = ivec4(round(texture(textures[nonuniformEXT(TEXI(imap))], uv) * 255.0));
   }
-  ivec2 prev_off = ivec2(0);
+  ivec2 prev_tc = ivec2(0);  // the previous stage's texture coordinate (1/128 texel), for add previous
   ivec4 last_tex = ivec4(0);  // the last stage's texel: Z textures use it
 #ifdef WRC_GBUF
   // Draws lit by a local light: the stages run twice, first with the channel colour that is left
@@ -123,7 +128,7 @@ void main() {
   if (pass == 1) {
     unlit = clamp(r[0].rgb, 0, 255);
     r = r_first;
-    prev_off = ivec2(0);
+    prev_tc = ivec2(0);
     ras0 = ras0_lit;
   }
 #endif
@@ -135,13 +140,21 @@ void main() {
 
     ivec4 tex = ivec4(255);
     uint icmd = BP(0x10u + s);
-    if (tex_on && TEXI(map) != 0xFFFFu) {
+    // Every stage has a texture coordinate, in 1/128 texel, also with the lookup disabled
+    // (GX_TEX_DISABLE: the tangent / binormal stages of GXSetTevIndBumpST only compute an offset for
+    // the next stage). Without a texture the size is the coordinate's scale, BP 0x30 / 0x31 + 2 *
+    // coord (SU_SSIZE / SU_TSIZE, size - 1), which the SDK takes from the stage's texture map.
+    bool lookup = tex_on && TEXI(map) != 0xFFFFu;
+    {
       vec3 t = in_tc[coord];
       vec2 st = t.z != 0.0 ? t.xy / t.z : t.xy;
+      ivec2 tsize;  // guest texels
+      if (lookup) tsize = textureSize(textures[nonuniformEXT(TEXI(map))], 0) / TEXS(map);
+      else tsize = ivec2(int(BP(0x30u + 2u * coord) & 0xFFFFu), int(BP(0x31u + 2u * coord) & 0xFFFFu)) + 1;
       if (icmd == 0u) {
-        tex = ivec4(round(texture(textures[nonuniformEXT(TEXI(map))], st) * 255.0));
+        if (lookup) tex = ivec4(round(texture(textures[nonuniformEXT(TEXI(map))], st) * 255.0));
+        prev_tc = ivec2(st * vec2(tsize) * 128.0);
       } else {
-        ivec2 tsize = textureSize(textures[nonuniformEXT(TEXI(map))], 0) / TEXS(map);  // guest texels
         uint bt = icmd & 3u, fmt = (icmd >> 2) & 3u, bias = (icmd >> 4) & 7u, mid = (icmd >> 9) & 15u;
         uint sw = (icmd >> 13) & 7u, tw = (icmd >> 16) & 7u;
         bool fb = ((icmd >> 20) & 1u) != 0u;
@@ -181,10 +194,16 @@ void main() {
         else if (sw != 0u) fix.x = fix.x & ((256 >> (sw - 1u)) * 128 - 1);
         if (tw == 6u) fix.y = 0;
         else if (tw != 0u) fix.y = fix.y & ((256 >> (tw - 1u)) * 128 - 1);
-        if (fb) off += prev_off;
-        prev_off = off;
-        vec2 st2 = vec2(fix + off) / (vec2(tsize) * 128.0);
-        tex = ivec4(round(textureGrad(textures[nonuniformEXT(TEXI(map))], st2, dFdx(st), dFdy(st)) * 255.0));
+        // Add previous (bit 20) adds the previous stage's whole coordinate, not only its offset:
+        // GXSetTevIndRepeat (no matrix, both wraps zero, add previous) samples another map at the
+        // coordinate the stage before computed.
+        ivec2 tc = fix + off;
+        if (fb) tc += prev_tc;
+        prev_tc = tc;
+        if (lookup) {
+          vec2 st2 = vec2(tc) / (vec2(tsize) * 128.0);
+          tex = ivec4(round(textureGrad(textures[nonuniformEXT(TEXI(map))], st2, dFdx(st), dFdy(st)) * 255.0));
+        }
       }
     }
     last_tex = tex;
@@ -329,5 +348,8 @@ void main() {
   if (dot(n, ng) < 0.0) n = -n;
   out_normal = vec4(n * 0.5 + 0.5, 1.0);
   out_share = vec4(share, float(pc.rt_light) / 255.0);
+#ifdef WRC_MAT
+  out_mat = vec4(float(pc.rt_mat & 255u), float((pc.rt_mat >> 8) & 255u), float((pc.rt_mat >> 16) & 255u), float(pc.rt_mat >> 24)) / 255.0;
+#endif
 #endif
 }

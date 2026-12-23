@@ -8,7 +8,10 @@
 // 16:9 letterbox of the GDI path (launcher/window.cpp kAspect) by a linear blit.
 //
 // Used when the window runs with WRC_RES_SCALE > 1 or WRC_PRESENT=vulkan (WRC_PRESENT=gdi keeps
-// GDI). Present mode: mailbox (no tearing, no blocking; the game's own limiter paces), FIFO when
+// GDI). WRC_PRESENT_AT_COPY=1 (opt-in): while VI shows pictures the GPU made, each copy is shown
+// when it is published instead of at the next retrace; at retraces two copies in one interval
+// cost one of them (docs/PERFORMANCE.md "Frames that never reach the screen").
+// Present mode: mailbox (no tearing, no blocking; the game's own limiter paces), FIFO when
 // the driver has no mailbox.
 #include <windows.h>
 #include <vulkan/vulkan.h>
@@ -79,6 +82,11 @@ struct Presenter {
 
   uint64_t shown_serial = 0, shown_cpu = 0;
   uint64_t n_gpu = 0, n_cpu = 0;
+  // Since the last 5-second line: where frames are lost between the renderer and the screen.
+  std::atomic<uint64_t> n_retrace{0}, n_published{0};
+  bool at_copy = false;  // WRC_PRESENT_AT_COPY=1: present each copy when it is published (see present_thread)
+  uint64_t n_skipped = 0, n_idle = 0;  // copies never shown; retraces that found no new copy
+  double present_ms = 0;
   bool mismatch_logged = false;
 } p;
 
@@ -290,7 +298,7 @@ void present_thread() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   ULONGLONG last_log = GetTickCount64();
   for (;;) {
-    WaitForSingleObject(p.ev, 100);
+    const bool woken = WaitForSingleObject(p.ev, 100) == WAIT_OBJECT_0;
     Slot use;
     bool cpu = false, show = false;
     {
@@ -303,9 +311,15 @@ void present_thread() {
           best = i;
       bool redraw = p.resized.load();
       p.want_cpu = best < 0;
-      if (best >= 0 && (p.slots[best].serial != p.shown_serial || redraw)) {
+      // WRC_PRESENT_AT_COPY=1: while VI shows a picture the GPU made, the newest copy goes to the
+      // screen as soon as it is published, not at the next retrace (the game flips to it there).
+      // Never an older frame after a newer one.
+      if (p.at_copy && best >= 0 && p.newest >= 0 && p.slots[p.newest].serial >= p.shown_serial) best = p.newest;
+      const bool newer = best >= 0 && (p.at_copy ? p.slots[best].serial > p.shown_serial : p.slots[best].serial != p.shown_serial);
+      if (best >= 0 && (newer || redraw)) {
         use = p.slots[best];
         p.busy = best;
+        if (p.shown_serial && use.serial > p.shown_serial + 1) p.n_skipped += use.serial - p.shown_serial - 1;
         p.shown_serial = use.serial;
         show = true;
         ++p.n_gpu;
@@ -322,16 +336,32 @@ void present_thread() {
         }
       }
     }
-    if (show) present(use, cpu);
+    if (show) {
+      LARGE_INTEGER t0, t1, f;
+      QueryPerformanceCounter(&t0);
+      present(use, cpu);
+      QueryPerformanceCounter(&t1);
+      QueryPerformanceFrequency(&f);
+      p.present_ms += double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(f.QuadPart);
+    } else if (woken) {
+      ++p.n_idle;
+    }
     {
       std::lock_guard<std::mutex> lk(p.m);
       p.busy = -1;
     }
     if (GetTickCount64() - last_log >= 5000) {
       last_log = GetTickCount64();
-      log_write(LogLevel::Info, "presenter: %llu frames from the GPU, %llu from guest memory in 5 s",
-                (unsigned long long)p.n_gpu, (unsigned long long)p.n_cpu);
+      const uint64_t shown = p.n_gpu + p.n_cpu;
+      log_write(LogLevel::Info,
+                "presenter: %llu frames from the GPU, %llu from guest memory in 5 s | %llu retraces, %llu copies published, %llu of "
+                "them never shown, %llu wake-ups without a new copy, %.1f ms per present",
+                (unsigned long long)p.n_gpu, (unsigned long long)p.n_cpu, (unsigned long long)p.n_retrace.exchange(0),
+                (unsigned long long)p.n_published.exchange(0), (unsigned long long)p.n_skipped, (unsigned long long)p.n_idle,
+                shown ? p.present_ms / double(shown) : 0.0);
       p.n_gpu = p.n_cpu = 0;
+      p.n_skipped = p.n_idle = 0;
+      p.present_ms = 0;
     }
   }
 }
@@ -417,6 +447,9 @@ bool presenter_attach(void* hwnd) {
     PCHECK(vkMapMemory(g_core.dev, p.staging_mem, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&p.staging_map)));
   }
   p.ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  if (const char* e = std::getenv("WRC_PRESENT_AT_COPY")) p.at_copy = *e == '1';
+  if (p.at_copy)
+    log_write(LogLevel::Info, "presenter: each copy is shown when it is made (WRC_PRESENT_AT_COPY=1), not at the next VI retrace");
   p.active = true;
   std::thread(present_thread).detach();
   log_write(LogLevel::Info, "presenter: Vulkan swapchain in the window (internal resolution %ux, %s)", s,
@@ -434,6 +467,7 @@ void presenter_retrace(uint32_t xfb_top, bool enabled) {
   if (!p.active) return;
   p.top = xfb_top;
   p.vi_on = enabled;
+  p.n_retrace.fetch_add(1, std::memory_order_relaxed);
   SetEvent(p.ev);
 }
 
@@ -474,6 +508,8 @@ void presenter_slot_publish(int slot, uint32_t w, uint32_t h, uint32_t addr) {
   p.slots[slot].addr = addr;
   p.slots[slot].serial = ++p.serial;
   p.newest = slot;
+  p.n_published.fetch_add(1, std::memory_order_relaxed);
+  if (p.at_copy) SetEvent(p.ev);  // shown now, not at the next retrace
 }
 
 }  // namespace wrc::gpu

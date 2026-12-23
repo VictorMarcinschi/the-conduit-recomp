@@ -221,3 +221,105 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   dry run passed (install 2.5 min at -j 3, headless boot 30 fps, both uninstall modes). Defender flagged one build
   as Trojan:Win32/Bearfoos.A!ml after a ping/rd self-delete chain (removed; none since); signing / MS
   submission not decided. Live test of the wizard by hand pending (docs/LIVE_TESTS.md).
+- 2026-11-14: **Ray-traced reflections, opt-in, on main since the evening** (`WRC_RT_REFL=1`, F9
+  toggles, F5 debug views; docs/GX_RCJP8P.md "Ray-traced reflections"; not in the PC defaults). Materials
+  are inferred per draw (runtime/gpu/materials.cpp): the game's own bump + specular stages mark painted /
+  metal surfaces, plain grey textures reflect as floors where they face up, texture statistics give
+  the roughness; `tools/recomp/config/RCJP8P/materials.txt` (hashes + numbers) and a `WRC_MATERIALS`
+  file override per texture; `WRC_MAT_SURVEY=1` dumps what a run draws. One ray per reflective pixel; a
+  hit shows the frame's own colour when it is on screen, else base texture x lightmap x the draw's TEV
+  gain (found: walls / floors are lit by lightmap textures, not vertex colours; the TEV is evaluated
+  on the CPU for the gain). The view matrix is recovered per pass (most used position matrix). Fixed on
+  the way: the traced pass of 02_01 ended after 342 triangles at an early blended sky layer (now
+  102,713; this hid the AO there too). Headless: off and AO + bounce + shadows byte-identical to main,
+  validation clean in 7 levels, 4K / 60: 60 fps alone in 01_01 / 02_01, 57-60 with all four in 01_01.
+  Only what is drawn this frame is reflected (stage 2: geometry kept across frames in world space).
+  Live run visrefl1 (02_01, 4K / 60, all four): "many textures are smudged": the reflection was
+  blended over the textures; now only what is brighter than the surface is added (shown at 4K on
+  that run's two captures, old against new). Run visrefl2: carpet floor, bags and NPC suits came
+  out shiny: the texture-statistics rules cannot tell a steel door from a suit. Now strict:
+  nothing is metal or a glossy floor without a table entry, grainy base / bump textures and
+  anything with its own model matrix (characters, props) stay matte, reflections are sharp and
+  traced at the internal resolution. Little reflects by default; real reflective surfaces come
+  from the table, per texture and level. `WRC_SHOT_HIRES=1 WRC_RES_SCALE=4k` on gxreplay gives
+  4K pictures of a capture to judge by (`WRC_RT_WORLD_PREV=300` for 02_01 frames). Run visrefl3:
+  the security gate mirrored the sky dome where the level was not drawn (the sky now gives nothing
+  off screen), and a screen-filling mirror at 5x cost 35-38 fps (reflections at 3x the EFB now).
+  **Stage 2**: the level's static draws are kept in world space once seen (a second bottom-level
+  structure instanced with the view matrix, reflection rays only; dropped after a minute unseen
+  or at a loading screen), so mirrors show what is outside the view; no measurable cost.
+  Live run visrefl4 (02_01, 4K / 60, all four): "looked good". Stays opt-in, on the branch.
+  Material table, first round: 93 entries (metal, polished floors, marble, varnished wood, cars)
+  from a survey of 43 start points (799 textures, 623 candidates judged on contact sheets); the
+  kept geometry takes a draw only when it comes again in a later frame (05_03 animates level
+  geometry). Checked on 4K replays; live look open (04_01, 06_05). Not covered: 98 sub-levels
+  without a surveyed start point, glass (blended draws). Method for another round:
+  `WRC_MAT_SURVEY=1` runs, then contact sheets with `tools/materials/review.py`.
+  Live run visrefl5 (04_01): white suits and no direct aim (not this branch; fixed on main and
+  merged in), and a distorted floor reflection: a stretch of marble floor has vertex normals bent
+  up to 64 degrees for the game's own gloss, so its mirror rays went into the floor. Floors are
+  now mirrored about the world's up wherever the depth picture says the surface faces up
+  (`shaders/rt_surface.glsl`); found by bisecting the scene's draws on a 4K replay
+  (`WRC_RT_SCENE_LOG` / `_SKIP` / `_DUMP`, debug views 5 and 6). Branch = main + reflections
+  since that merge. Live run visrefl6 (04_01, merged build): "looks better, but performance is
+  really down; the house walls should not be reflective, they are stone walls". Stone (ten
+  marble / granite / terrazzo entries) is "floor" now (facing up only) and the rules make nothing
+  reflect any more (`WRC_MAT_INFER=1` brings them back as a hint): only table entries reflect.
+  The run's frame rate (39-60) swung on a standing view with the ray tracing flat at 1.1-1.3 ms
+  while other sessions' games were on the GPU. Measured with the GPU free (headless 04_01, 4K / 60):
+  58-60 fps everywhere except the lobby's mirror floor, where off is 53-60, the three older
+  effects 51-57 and all four 45-56. The lobby is limited by the command processor's thread
+  (decode + record + waiting for the GPU at the frame's XFB copy: 12 ms off, 14 three effects,
+  16-17 all four), profiled with the new `WRC_PROFILE_THREAD=cp`. Two cuts (per-draw constants
+  in `rt::scene_add`, no reflection passes where nothing reflects; pictures byte-identical)
+  gained at most 1-2 fps there. The lever left for every effect is not waiting for the GPU at
+  each frame's end (renderer frame hand-over; docs/GX_RCJP8P.md; its own session).
+  Live run visrefl7 (04_01, GPU free of other games): "looked good", walls and frame rate
+  (median 58.6 fps, lowest 5 s 48.7). **Merged into main** (fast-forward to 7e6945b, approved after
+  that run; main's Release rebuilt: replays byte-identical to the references with
+  effects off, AO + bounce + shadows and all four, headless 04_01 clean). Reflections stay opt-in
+  (not in the PC defaults). With `WRC_FRAME_DEFER=1` the picture hashes are the same as without
+  on four captures, eight frames each, all four effects. Live run visrefl9 (main's build, 04_01,
+  all four plus frames in flight): "looked good", median 59.8 fps over 270 s of play.
+  A worktree of the branch `rt-reflections` (now equal to
+  main) still exists with junctions to the main checkout's `gamedata`, `generated`,
+  `generated_tests`, `userdata`: remove the junctions before removing the worktree.
+- 2026-11-14: **Dead enemies stay, opt-in** (`WRC_KEEP_BODIES=1`, docs/STRATS_RCJP8P.md). The AI death
+  script decomposes the body ~4 s after death (`ass_MaterialChange` -> `death_decompose`, dust, decay
+  sound, shadow fade) and `ass_Remove`s it ~3 s later; runtime/os/corpses.cpp skips those natives for
+  bodies, keeps a quarter of the 1023-strat pool free (oldest bodies released). Strat list / flags /
+  class bits written up; dev census, teleport and aim helpers to get kills in headless runs. Headless
+  A/B in 02_01: body kept and intact. Live runs found two more parts of the death script: the suit's
+  `death_decomposeB` material and an alpha fade written through the VM's set-property function
+  (0x8009E0AC, now wrapped by the recompiler's new `wrap` HLE form). **Seen live (livebodies3): looked
+  right**; made a PC default in windowed runs (`WRC_KEEP_BODIES=0` off, setup
+  `-PcOff bodies`; no wizard checkbox yet). F12 captures fixed (they were never written).
+- 2026-11-14: **Frames in flight, opt-in** (`WRC_FRAME_DEFER=1`, docs/PERFORMANCE.md "The wait at the
+  frame's XFB copy"). The 2-4 ms the CP thread waits for the GPU at each XFB copy is the game's own
+  wait too: it sends a draw done right after the copy and sleeps until it is answered. With the
+  switch the frame goes to the completion thread with a fence, that draw done is answered once the
+  frame's own tokens are, and the game builds the next frame while the GPU finishes (one frame in
+  flight; rings and command buffers in two halves). Tokens must not cross the frame boundary: the
+  engine numbers them from 0 per frame and compares by value (a first version hung the game).
+  Headless at 4K / 60: 04_01's lobby 52-53 -> 60 fps, with AO + bounce + shadows 49 -> 59, the scope
+  in 03_01 57 -> 60; off is byte-identical to before on six captures, on draws the same pictures
+  (8 frames each, validation clean). **Seen live (visdefer1, 4K / 60 fullscreen): "All stable"**, 58.6-60.0
+  fps rendered in every 5-second window; still opt-in at that point. Open: the presenter shows ~57.4 of
+  the 60 rendered frames per second, with or without the switch.
+- 2026-11-14: **VI retrace at 59.94 Hz again.** It ran at 59.0 (the device ticks re-armed from when
+  they ran, so each retrace's lateness added up), which cost the screen a frame a second. The VI tick is
+  now steady (`WRC_VI_STEADY=0`: as before); headless: 59.94 retraces per second, game clock and audio
+  unchanged. The presenter's log line counts retraces / copies / copies never shown for the rest of the
+  gap. Live run visvi1: 60 retraces per second, shown frames median 57.4 -> 59.0; the rest is two
+  copies in one retrace interval (jitter), not a slow present. `WRC_PRESENT_AT_COPY=1` (opt-in) shows
+  each copy when it is made (the display runs at 239 Hz); live run visatcopy1: every frame made was
+  shown, median 59.8 shown for 59.8 rendered. Verdict: "Smooth, keep it": `WRC_FRAME_DEFER` and
+  `WRC_PRESENT_AT_COPY` are PC defaults in windowed runs (each `=0` off, setup `-PcOff frames,present`). `WRC_PROFILE_THREAD=cp`, `WRC_XFB_HASH=1`
+  and `gxreplay --bench` are on main.
+- 2026-12-23: **RecompLauncher support, release v0.1.0** (docs/PACKAGING.md "RecompLauncher"). Releases are a
+  portable zip `TheConduitRecomp-<version>-Windows-x64.zip` (no installer; setup.exe only with `-WithWizard`)
+  with `recomplauncher.json` (schema-valid) and `TheConduit.exe` (tools/play) at the top. The launcher's setup
+  step `TheConduit.exe --prepare --game=<folder>` runs `setup.ps1 -Launcher` (progress lines, wrong-input,
+  "Already built" by a release stamp); starting passes `--set=WRC_*` settings and puts saves / logs in
+  `RECOMPLAUNCHER_DATA`. Checked in a fresh unpacked release: wrong folder, full setup (exit 0), rerun 0.5 s,
+  headless start. Live check in RecompLauncher itself pending (docs/LIVE_TESTS.md).

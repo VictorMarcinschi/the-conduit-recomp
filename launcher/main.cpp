@@ -30,6 +30,7 @@
 #include "hw/vi.h"
 #include "ios/ios.h"
 #include "os/boot.h"
+#include "os/corpses.h"
 #include "os/frame_rate.h"
 #include "os/guest_call.h"
 #include "os/interrupts.h"
@@ -114,7 +115,10 @@ void start_watchdog(double seconds) {
 
 // PC defaults for windowed runs (2026-11-12, decided after seeing
 // each live). Only unset variables are filled, so every switch still turns its feature off
-// (WRC_FPS=30, WRC_RES_SCALE=1, WRC_FULLSCREEN=0, WRC_RT_AO / _GI / _SHADOWS=0);
+// (WRC_FPS=30, WRC_RES_SCALE=1, WRC_FULLSCREEN=0, WRC_RT_AO / _GI / _SHADOWS=0, WRC_KEEP_BODIES=0;
+// kept bodies added 2026-11-14 after live run livebodies3; frames in flight and presenting each
+// copy when it is made, WRC_FRAME_DEFER=0 / WRC_PRESENT_AT_COPY=0, added 2026-11-14 after live runs
+// visdefer1 / visatcopy1, docs/PERFORMANCE.md);
 // WRC_PC_DEFAULTS=0 skips them all (console behaviour). Headless runs keep the console defaults
 // so automated checks and measurements stay comparable with earlier runs.
 void apply_pc_defaults(bool headless) {
@@ -123,6 +127,7 @@ void apply_pc_defaults(bool headless) {
   static const char* const kDefaults[][2] = {
       {"WRC_FPS", "60"},       {"WRC_RES_SCALE", "auto"}, {"WRC_FULLSCREEN", "1"},
       {"WRC_RT_AO", "1"},      {"WRC_RT_GI", "1"},        {"WRC_RT_SHADOWS", "1"},
+      {"WRC_KEEP_BODIES", "1"}, {"WRC_FRAME_DEFER", "1"}, {"WRC_PRESENT_AT_COPY", "1"},
   };
   std::string set;
   for (const auto& kv : kDefaults) {
@@ -161,6 +166,7 @@ int main(int argc, char** argv) {
   uint32_t entry = wrc::load_dol(dol, &err);
   if (!entry) wrc::fatal("loading %s: %s", dol.c_str(), err.c_str());
   WRC_INFO("loaded %s, entry 0x%08X", dol.c_str(), entry);
+  wrc::os::corpses_init();  // dead enemies (dev census: WRC_STRAT_CENSUS=1)
   wrc::os::frame_rate_init();  // WRC_FPS=60: the engine's own 60 fps mode
 
   static wrc::CPU boot{};
@@ -191,6 +197,7 @@ int main(int argc, char** argv) {
   if (!std::getenv("WRC_NO_RENDER")) {  // WRC_NO_RENDER=1: parse GX only (Phase 5 behaviour)
     std::string rerr;
     if (!wrc::gpu::renderer_init(&rerr)) wrc::fatal("renderer: %s", rerr.c_str());
+    wrc::gx::set_before_read(&wrc::gpu::renderer_xfb_settle);  // WRC_FRAME_DEFER: a frame still on its way to the XFB
     // WRC_CAPTURE_DARK=1: capture two frames when the picture turns black after bright frames
     // (up to 3 times per run): the dark-frame bug of live run live0203.
     if (std::getenv("WRC_CAPTURE_DARK"))

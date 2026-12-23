@@ -17,5 +17,8 @@ bool latest_frame(Frame& out, uint64_t& serial);
 // on, and with the converted frame whenever wants() says so (swapchain presenter, launcher/main.cpp).
 void set_scanout_listener(void (*fn)(uint32_t xfb_top, bool enabled));
 void set_frame_listener(void (*fn)(const Frame& f), bool (*wants)());
+// Called before the guest-memory XFB is read for a screenshot, the window or the listener: the
+// renderer finishes writing a frame that is still on its way there (WRC_FRAME_DEFER).
+void set_before_read(void (*fn)());
 
 }  // namespace wrc::gx

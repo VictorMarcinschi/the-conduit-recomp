@@ -21,3 +21,7 @@
 # Strat native ass_ForceCameraUpdate (0x800826F8): the player strat calls it once per frame after
 # computing its aim angles from the pointer; direct aim puts its own pitch there first.
 0x800826F8 ass_ForceCameraUpdate
+# Strat VM "set property" (r3 strat, r5 property id, r6 -> value; jump table 0x8055AEE8, id 33 =
+# alpha at strat + 0x1BC / + 0x1C0). Wrapped: kept bodies ignore the death script's alpha fade
+# (runtime/os/corpses.cpp, docs/STRATS_RCJP8P.md); everything else runs the original.
+0x8009E0AC strat_set_property wrap

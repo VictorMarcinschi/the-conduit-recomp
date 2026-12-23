@@ -35,6 +35,12 @@ set(WRC_SHADER_OUT "${CMAKE_BINARY_DIR}/shaders")
 set(WRC_SHADER_HEADERS)
 if(Vulkan_FOUND)
   find_program(WRC_GLSLANG glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+  # The built-in material table (ray-traced reflections): the per-title text file as a string literal.
+  set(WRC_MATERIALS_TXT "${CMAKE_SOURCE_DIR}/tools/recomp/config/RCJP8P/materials.txt")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WRC_MATERIALS_TXT}")
+  file(READ "${WRC_MATERIALS_TXT}" WRC_MATERIALS_TEXT)
+  file(WRITE "${WRC_SHADER_OUT}/materials_table.h" "R\"wrcmat(${WRC_MATERIALS_TEXT})wrcmat\"
+")
   foreach(stage vert frag)
     set(src "${CMAKE_SOURCE_DIR}/runtime/gpu/shaders/gx_uber.${stage}")
     set(out "${WRC_SHADER_OUT}/gx_uber_${stage}.h")
@@ -53,19 +59,28 @@ if(Vulkan_FOUND)
       COMMENT "glslang gx_uber.${stage} (normals)")
     list(APPEND WRC_SHADER_HEADERS "${out}")
   endforeach()
+  # the fragment shader with a fourth output on top: the draw's material (ray-traced reflections)
+  set(src "${CMAKE_SOURCE_DIR}/runtime/gpu/shaders/gx_uber.frag")
+  set(out "${WRC_SHADER_OUT}/gx_uber_m_frag.h")
+  add_custom_command(OUTPUT "${out}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${WRC_SHADER_OUT}"
+    COMMAND "${WRC_GLSLANG}" -V --target-env vulkan1.3 -DWRC_GBUF -DWRC_MAT --vn gx_uber_m_frag -o "${out}" "${src}"
+    DEPENDS "${src}" "${CMAKE_SOURCE_DIR}/runtime/gpu/shaders/gx_common.glsl"
+    COMMENT "glslang gx_uber.frag (normals + material)")
+  list(APPEND WRC_SHADER_HEADERS "${out}")
   foreach(name efb_encode efb_decode efb_tile efb_down efb_down_z efb_copy_hi efb_down_lin efb_encode_z
-               rt_ao_trace rt_ao_blur rt_ao_apply)
+               rt_ao_trace rt_ao_blur rt_ao_apply rt_refl_trace rt_refl_blur)
     set(src "${CMAKE_SOURCE_DIR}/runtime/gpu/shaders/${name}.comp")
     set(out "${WRC_SHADER_OUT}/${name}_comp.h")
     add_custom_command(OUTPUT "${out}"
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${WRC_SHADER_OUT}"
       COMMAND "${WRC_GLSLANG}" -V --target-env vulkan1.3 --vn ${name}_comp -o "${out}" "${src}"
-      DEPENDS "${src}"
+      DEPENDS "${src}" "${CMAKE_SOURCE_DIR}/runtime/gpu/shaders/rt_surface.glsl"
       COMMENT "glslang ${name}.comp")
     list(APPEND WRC_SHADER_HEADERS "${out}")
   endforeach()
   add_custom_target(wrc_shaders DEPENDS ${WRC_SHADER_HEADERS})
-  set(WRC_GPU_SOURCES runtime/gpu/renderer.cpp runtime/gpu/rt.cpp runtime/gpu/swapchain.cpp runtime/gpu/vertex_loader.cpp runtime/gpu/texture_decode.cpp)
+  set(WRC_GPU_SOURCES runtime/gpu/renderer.cpp runtime/gpu/materials.cpp runtime/gpu/rt.cpp runtime/gpu/swapchain.cpp runtime/gpu/vertex_loader.cpp runtime/gpu/texture_decode.cpp)
 endif()
 
 # --- Host tool: PowerPC (Broadway) -> C++ recompiler -------------------------------------
@@ -95,6 +110,7 @@ add_library(wrc_runtime STATIC
   runtime/os/boot.cpp
   runtime/os/report.cpp
   runtime/os/hle_os.cpp
+  runtime/os/corpses.cpp
   runtime/os/frame_rate.cpp
   runtime/ios/ipc.cpp
   runtime/ios/devices.cpp

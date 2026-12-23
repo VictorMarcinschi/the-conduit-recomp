@@ -53,10 +53,11 @@ its `meta\icon.bin` is IMD5 + LZ77 (type 0x10) data holding another U8 archive w
 `conduit.exe`'s own icon.
 
 **PC additions:** since c1cec4d windowed runs default to 60 fps, `WRC_RES_SCALE=auto`, fullscreen and the
-ray-traced AO / bounce light / shadows (launcher/main.cpp `apply_pc_defaults`). The setup does not change those
+ray-traced AO / bounce light / shadows, and since 2026-11-14 kept dead enemies, frames in flight and frames shown when
+made (launcher/main.cpp `apply_pc_defaults`). The setup does not change those
 defaults: with everything ticked the shortcuts start `conduit.exe --gamedata <game> --user <user>` directly.
-`-PcOff fps,res,fullscreen,ao,gi,shadows|all` and `-ResScale 720p|1080p|1440p|4k` write `set` lines into
-`play.cmd` (`WRC_FPS=30`, `WRC_RES_SCALE=1`, `WRC_FULLSCREEN=0`, `WRC_RT_*=0`, or `WRC_PC_DEFAULTS=0`), and the
+`-PcOff fps,res,fullscreen,ao,gi,shadows,bodies,frames,present|all` and `-ResScale 720p|1080p|1440p|4k` write `set` lines into
+`play.cmd` (`WRC_FPS=30`, `WRC_RES_SCALE=1`, `WRC_FULLSCREEN=0`, `WRC_RT_*=0`, `WRC_KEEP_BODIES=0`, `WRC_FRAME_DEFER=0`, `WRC_PRESENT_AT_COPY=0`, or `WRC_PC_DEFAULTS=0`), and the
 shortcuts then start `cmd.exe /c "<folder>\play.cmd"` minimised (the launcher takes these only as environment
 variables).
 

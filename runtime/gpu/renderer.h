@@ -10,6 +10,9 @@ namespace wrc::gpu {
 
 bool renderer_init(std::string* err);
 void renderer_shutdown();
+// Any thread: returns once every XFB copy made so far is in guest memory (WRC_FRAME_DEFER=1 lets
+// the frame's write-back finish behind the command processor; a no-op otherwise).
+void renderer_xfb_settle();
 
 // Called with the RGBA pixels (bytes R G B A) of each EFB -> XFB copy, before conversion (replay
 // tool: PNG output).
@@ -27,7 +30,9 @@ const RendererStats& renderer_stats();
 // Ray-traced ambient occlusion (gpu/rt.h, WRC_RT_AO=1): live on / off from the window (any thread).
 void rt_ao_toggle();
 void rt_gi_toggle();  // bounce light (WRC_RT_GI=1)
-void rt_shadows_toggle();  // shadows of the game's local lights (WRC_RT_SHADOWS=1)
+void rt_shadows_toggle();
+void rt_refl_toggle();  // F9: ray-traced reflections on / off (WRC_RT_REFL=1 runs)
+void rt_refl_debug();   // F5: next reflection debug view (off, material classes, materials by primary rays, reflections alone)  // shadows of the game's local lights (WRC_RT_SHADOWS=1)
 
 // PC display (docs/GX_RCJP8P.md "Internal resolution and presenting").
 // Internal resolution: WRC_RES_SCALE (1-8, or 720p / 1080p / 1440p / 4k); 1 = the Wii's EFB.

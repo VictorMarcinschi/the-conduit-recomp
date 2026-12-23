@@ -85,6 +85,7 @@ void deliver(CPU& c, uint32_t exception, uint32_t handler) {
 struct Tick {
   uint64_t period, next;
   void (*fn)(CPU& c);
+  bool steady;
 };
 std::vector<Tick> g_ticks;
 bool g_in_ticks = false;
@@ -95,7 +96,12 @@ void run_ticks(CPU& c) {
   uint64_t now = hw::tb_now(), soonest = UINT64_MAX;
   for (auto& t : g_ticks) {
     if (now >= t.next) {
-      t.next = t.period ? now + t.period : UINT64_MAX;  // period 0: runs only when asked (tick_at)
+      if (t.steady) {  // keeps the rate: from when it was due
+        t.next += t.period;
+        if (t.next <= now) t.next = now + t.period;  // a stall: no burst
+      } else {
+        t.next = t.period ? now + t.period : UINT64_MAX;  // period 0: runs only when asked (tick_at)
+      }
       t.fn(c);
     }
     soonest = std::min(soonest, t.next);
@@ -138,8 +144,8 @@ std::string tick_debug_state() {
   return b;
 }
 
-void register_tick(uint64_t period_tb, void (*fn)(CPU& c)) {
-  g_ticks.push_back({period_tb, period_tb ? hw::tb_now() + period_tb : UINT64_MAX, fn});
+void register_tick(uint64_t period_tb, void (*fn)(CPU& c), bool steady) {
+  g_ticks.push_back({period_tb, period_tb ? hw::tb_now() + period_tb : UINT64_MAX, fn, steady && period_tb != 0});
   if (period_tb) hw::clock_arm(g_ticks.back().next);
 }
 

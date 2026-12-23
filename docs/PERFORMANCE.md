@@ -341,6 +341,281 @@ Open, in order of expected gain at 4K:
 2. (done, above) Depth copies on the GPU path.
 3. Not measured: a quiet GPU. Every number here has another program on the same GPU.
 
+## The wait at the frame's XFB copy, and frames in flight (2026-11-14, opt-in `WRC_FRAME_DEFER=1`)
+
+Starting point (branch rt-reflections, docs/GX_RCJP8P.md, the entries after live run visrefl6):
+04_01's lobby with the two agents drops below 60 fps at 4K with every effect off, the GPU does
+12-13 ms of work per frame there, and the CP thread waits 2-4 ms for it at each frame's XFB
+copy ("GPU waits per XFB copy 1.00"). Could the thread record the next frame meanwhile?
+
+### What the wait is for
+
+`on_efb_copy` -> `resolve_all` / `flush` at the XFB copy submits the rest of the frame, waits
+for all of it, and then on the CP thread:
+- writes the texture copies still pending to guest memory (12 of the lobby frame's 43; the
+  others went out with the frame's tokens), so the CPU sees them;
+- converts the XFB picture from the readback to YUYV in guest memory (`write_xfb`). Readers:
+  VI scanout for headless screenshots, the GDI window and the presenter's fall-back frame. The
+  swapchain presenter does not need it: its slot is filled by a copy on the same queue, which
+  the GPU orders by itself;
+- resets what the frame recorded into, to use it again from the start: the vertex / index / XF /
+  BP / upload rings, the readback ring and the 128 command buffers. This is the one thing the
+  renderer itself needs the GPU to be finished for;
+- book-keeping: GPU timestamps, ray tracing's scene buffers (`rt::collect`), the picture for
+  `WRC_SHOT_HIRES`, the replay tool's picture hook, the dark-frame trigger.
+
+### Why deferring that alone gains nothing
+
+The game does not go on while the CP waits, so there is nothing to record. Measured in the lobby
+(headless, 4K / 60, runs defer-base-*):
+- `WRC_WAIT_PROBE=1`: at the XFB wait the CP has ~135 bytes left to parse and the game wrote
+  more during 1-7 of ~290 waits per 5 s.
+- A log of the frame's sync commands (temporary) shows why: **50 bytes after the XFB copy the
+  game sends a draw done** (GXDrawDone, 0x8016B3B0) and sleeps until the PE finish interrupt,
+  every frame; the next frame's first token follows 173 bytes later. In between, each frame
+  sends tokens 0-8, numbered from 0 again in every frame.
+- The engine times its own frame (main loop 0x8005E548: microseconds since the frame's start
+  at 0x80624AB4 / AB8 / ABC / AC0 / AC4, whole frame at 0x80624C6C, frame counter 0x8074D814).
+  A temporary probe of these words: the game thread's own work is ~13.3 ms per frame (render
+  11.8, update 1.5) and its end-of-frame section, which is that draw done, takes 2.5-2.9 ms
+  while the frame holds 60 and 4.6-5.4 ms in the slow stretch (whole frame 18.1-18.9 ms).
+- New in the probe line: the CP thread has nothing to parse for only 0.9-1.5 ms per frame
+  there, and the game waits for FIFO space 0.02-0.04 ms.
+
+So the frame is not "the sum of the CP thread's times": it is the game thread's 13.3 ms plus
+the time from its last command until the GPU has drawn the frame (the CP catching up, then the
+GPU's rest). A CP that hands the frame to a second thread instead of waiting would reach the
+draw done sooner and then wait there, as the contract says: "the GPU is done".
+
+### What the switch does
+
+`WRC_FRAME_DEFER=1` (renderer.cpp, `Vk::defer`) gives up a part of that contract:
+- At the XFB copy the frame's last command buffer goes out with a fence, and the pending
+  texture copies and the XFB go to the completion thread, which writes them to guest memory when
+  the fence signals (`frame_handover`). The presenter's slot is published at once.
+- **The draw done that ends the frame is answered without waiting for the frame's last part**
+  (the draw done that directly follows a handed-over XFB copy; any other one waits as before).
+  The game starts its next frame while the GPU finishes the tail of this one, and the frame's
+  trailing copies and its XFB reach guest memory 2-4 ms after the game was told the GPU is done.
+- One frame is in flight at most. The rings, the readback ring, the command buffers and their
+  timestamp queries have two halves; a frame records into one, and the next hand-over first
+  waits until the frame before has left the other one ("waited for the frame before" in the
+  5-second line: 0 times in every run so far). Each half has the old size (+232 MB of
+  host-visible memory when on). Every other wait (`flush`: a draw done in mid-frame, a texture
+  over a copy the GPU path cannot serve, a full ring) still ends with nothing in flight.
+- Ray tracing's scene buffers are written by the CPU when a pass is recorded, so the frame in
+  flight is waited for before the next frame's first pass (it has always left by then).
+
+**Tokens must not cross the frame boundary.** The first version answered the draw done at once
+and hung 4-5 s into the level (runs defer-on1, defer-on-stall*): the picture stopped, the game
+thread spun in its dynamic-geometry allocator (0x800F191C: while the slot is busy, GXFlush,
+GXReadDrawSync, 0x80112D6C) and filled the FIFO with flush padding. The engine releases that
+memory by token and **compares token values** (0x80112D6C runs the callbacks of every token up
+to the one read): a token of frame N delivered after the game has started frame N + 1 looks
+like "everything up to 8 of this frame is drawn", releases slots still in use and leaves the
+counter past the tokens that then really arrive. Now the frame-end draw done is answered only
+after the frame's own tokens (the GPU has reached the last of them: 0.0-0.9 ms in the runs),
+and a token that finds only the handed-over frame in flight and has no copies of its own is
+answered at once, as before the change. A later token with copies waits for its fence, which
+the GPU signals after the frame in flight anyway.
+
+What the game can notice, and what was done about it:
+- A CPU read of one of the frame's trailing texture copies straight after the frame-end draw
+  done would see the copy of the frame before. Not seen in any run; the one known reader, the
+  scope's autofocus, reads its depth copy after a draw done in mid-frame, which waits in full.
+  This is the reason the switch is opt-in.
+- The guest-memory XFB is written a few ms after the game flips to it. Its readers ask the
+  renderer to finish first (`renderer_xfb_settle` before a screenshot, a GDI frame or the
+  presenter's fall-back frame); with the swapchain presenter nobody reads it.
+- `WRC_SHOT_HIRES` frames and the dark-frame trigger (`WRC_CAPTURE_DARK`) read the picture on
+  the CP thread: those frames take the waiting path. `gxreplay`'s picture hook runs on the
+  completion thread instead.
+- `WRC_EFB_GPU_TEX=0` / `=check` and `WRC_COMPLETION=0`: the switch is ignored (logged).
+- Frame captures record guest memory when the commands read it: a capture made with the switch
+  on can hold the frame before's bytes for a copy that is sampled across frames. Capture with
+  the switch off.
+- When the GPU is the limit, one more frame is queued in front of it (latency, not rate).
+
+### Measured
+
+Headless, Release, 4K (5x) / 60, overlay start, A every 3 s from 10 s, 80 s per run, off and on
+alternating back to back, no other game on the GPU at the start or end
+of any run (runs dm-*, 2026-11-14 21:20-21:47). Frames per second in the 5-second windows from
+45 s on; the runs do not reach the lobby's heaviest view at the same second.
+
+| 04_01 | switch | windows 45-75 s | heaviest window (44 copies per frame) |
+|---|---|---|---|
+| effects off | off (3 runs) | 59.4 58.9 56.4 51.9 55.9 59.9 60.0 / 59.4 58.9 59.0 53.1 52.6 59.9 60.0 / 59.4 59.0 58.9 55.4 52.0 58.5 60.0 | 51.9-53.1 fps at 12.2-12.8 ms GPU |
+| effects off | on (3 runs) | 59.5 59.9 59.9 60.0 60.0 60.0 60.0 / 59.7 59.9 59.9 58.0 59.8 60.1 59.9 / 59.7 59.9 59.9 60.0 60.1 60.0 60.0 | 59.8-60.0 fps at 12.3-12.6 ms GPU |
+| AO + bounce + shadows | off (2 runs) | 57.9 55.9 53.9 59.9 60.0 59.9 60.0 / 58.0 56.1 56.3 53.7 49.1 48.6 56.3 | 48.6-49.1 fps at 14.5-15.0 ms GPU |
+| AO + bounce + shadows | on (2 runs) | 59.8 59.9 59.8 59.8 59.3 60.1 60.0 / 59.8 59.9 60.0 59.9 59.3 59.0 60.1 | 59.0-59.3 fps at 14.5-14.9 ms GPU |
+
+The CP thread per frame in the heaviest window (per-copy figure x copies per frame, effects off):
+
+| | textures | vertices | record | submit + wait | copy-out | sum | GPU waits per XFB copy |
+|---|---|---|---|---|---|---|---|
+| off | 0.9 | 5.2-5.3 | 3.1 | 3.1-4.0 | 0.9 | 13.1-14.1 ms | 1.00 |
+| on | 0.9 | 5.2-5.3 | 3.0-3.1 | 0.0 | 0.0 | 9.1-9.2 ms | 0.00 |
+
+With the three effects: off 0.9 / 5.3 / 4.4 / 4.8 / 0.9 = 16.3 ms, on 0.9 / 5.3 / 4.4 / 0.9 /
+0.0 = 11.4 ms (the 0.9 ms left is the frame-end draw done waiting for the frame's last token).
+The copy-out is not gone: the completion thread does it.
+
+| other scenes | switch | fps | CP sum per frame | notes |
+|---|---|---|---|---|
+| 03_01 corridor | off / on | 59.9-60.0 / 59.9-60.0 | 7.3-7.8 / 3.9-4.5 ms | already at the cap; GPU 7.0-7.3 ms |
+| 03_01, scope held (d-pad down from 55 s) | off / on | 57.2-57.4 / 59.9-60.0 | 14.5 / 10.6 ms | the draw done in mid-frame still waits (5.9 ms per frame); GPU 13.5 ms |
+| 01_01, three effects (two world passes) | off / on | 59.9-60.0 / 59.9-60.0 | 7.8-10.7 / 4.3-7.8 ms | GPU 11.0-12.5 ms |
+
+- The game's own end-of-frame section (the temporary probe, runs defer-base-phases /
+  defer-on2): 2.5-5.4 ms -> 0.08-0.2 ms in the lobby, about 1 ms in a scene whose last token
+  comes late in the frame; the whole frame 18.1-18.9 ms -> 16.68 ms.
+- "Waited for the frame before": 0 times in the 04_01 and 03_01 runs, once in 01_01, twice in
+  the menus. The frame-end draw done waits 0.0-0.9 ms for the frame's tokens (up to 1.9 ms in a
+  light scene with the effects).
+- What is left is the GPU: the frame holds 59-60 up to 14.9 ms of GPU work per frame; a scene
+  above 16.7 ms would follow the GPU, one frame behind.
+- One window of run dm-0401-on2 read 58.0 fps with nothing unusual in its figures; not
+  explained.
+- In the window (visible run visdefer1, 04_01, 4K / 60 fullscreen, AO + bounce + shadows, a
+  person playing for 194 s, scope used): 58.6-60.0 fps rendered in every 5-second window, median
+  59.9, at up to 13.3 ms of GPU work per frame and 44-48 copies per frame in the heaviest
+  windows; GPU waits per XFB copy 0.00 outside the scope. Live verdict: "All stable. FPS at
+  around 58." For comparison, not a clean pair (other route, reflections on): run visrefl7
+  without the switch, 48.7-60.0, median 58.6, 21 of 54 windows below 58.
+- **The screen gets fewer frames than are rendered, with or without the switch.** The
+  presenter's own count in visdefer1 is 55.2-58.0 frames per second (median 57.4) against 59.9
+  rendered; livebodies3 without the switch: median 57.4 against 59.8; visrefl7: 56.4 against
+  58.6. So about 2.5 frames per second never reach the screen (the present thread shows the
+  newest slot at each VI retrace and waits for its own blit). It is what an on-screen counter
+  shows as "58"; see "Frames that never reach the screen" below.
+
+### Verified
+
+- **Off is the old renderer.** `gxreplay` of six captures (01_01, 02_01 twice, 04_01, the
+  lobby frame of visrefl6, 05_01; copies in logs/runs/defer-replay), a build of 7af274b against
+  the new build with the switch unset: the PNGs are byte-identical at 1x and at 4K with AO +
+  bounce + shadows.
+- **On draws the same picture.** The same captures for 8 frames in one renderer (`--bench 7`,
+  `WRC_XFB_HASH=1`), so that frames alternate between the two halves and each is in flight
+  while the next is recorded: every frame's hash equals the switch off at 1x (4 frames), at 4K
+  and at 4K with the three effects. Single-frame replays with the switch on write the same PNG
+  as the reference build (the picture then goes through the completion thread).
+- Validation layer (seen loaded with `VK_LOADER_DEBUG=layer`), switch on: three captures at
+  1080p with the three effects, 5 frames each: no messages. In the game (run dm-val-on, 04_01
+  at 1080p, three effects, 70 s, record time 3.4 -> 13.4 ms per frame under the layer): none.
+- In the game at 1x (04_01, a hash of every XFB copy; runs defer-pic-off, -off2, -on): the
+  first 1,132 pictures are identical. Then an intro movie runs one copy apart (30 fps pictures
+  on 60 fps copies: one picture shown once instead of twice), and 660 of the on run's next 687
+  pictures also occur in an off run. Two runs with the switch off are identical up to copy
+  1,819 and share almost nothing after it: gameplay is not repeatable to the picture, so later
+  frames cannot be compared this way. Screenshots of the on run (briefing screen, lobby) look
+  right.
+- The trailing copies whose write-back is late are, in the lobby frame, the bloom chain: after
+  the scene a 640x448 copy, then 320x224, 160x112, 80x56, 40x28 and back up, each sampled by
+  the draw that follows (`gxreplay --list`); the HUD and the XFB copy come after. Nothing the
+  CPU has a reason to read.
+- The scope with the switch on (run dm-0301scope-on1): the autofocus still gets its depth copy
+  (one draw done per frame in mid-frame, counted as a sync wait), and the screenshot at VI
+  frame 4200 (zoomed, focus wall sharp, pipe soft) is byte-identical to the switch off.
+- No hang and the same error lines as without the switch in the 12 runs with the final logic
+  (04_01 eight, among them the validation run and the 1x picture run; 03_01 three; 01_01 one;
+  58-80 s each). Not covered: other levels, a fight, a level change, movies beyond the intro,
+  and anything in the window.
+
+Tools added on the way: `WRC_PROFILE_THREAD=cp` on main (from rt-reflections) with a guard for
+stack walks through driver frames (the first CP profile crashed the run); `WRC_WAIT_PROBE=1`
+also prints the CP thread's time without commands and the game's wait for FIFO space per frame;
+`WRC_XFB_HASH=1` logs a hash of every XFB copy's pixels (same picture = same hash, in the game
+and in `gxreplay --bench`, which is on main now too).
+
+## Frames that never reach the screen (2026-11-14)
+
+In the window the swapchain presenter shows a frame when VI scans its XFB out, at a VI retrace
+(swapchain.cpp). Visible runs at 60 fps: 59.8-59.9 frames rendered per second, 57.4 shown
+(visdefer1, livebodies3), with or without `WRC_FRAME_DEFER`.
+
+**The emulated VI retrace ran at 59.0 Hz, not 59.94.** Counted from the screenshots taken
+every 300 VI frames: 58.9-59.0 retraces per second in visible and headless runs alike
+(visdefer1: 10,800 retraces in 183.1 s). Cause: the device ticks (os/interrupts.cpp
+`run_ticks`) re-armed each tick one period after it *ran*, so every retrace's lateness (the
+next safe point of the game thread, ~0.27 ms on average) was added to the period. At 59.0
+retraces for 59.9 frames one frame a second has no retrace of its own; the game is not locked
+to the retrace at its 60 fps setting (its limiter runs on OSGetTime).
+
+Fixed for the VI tick: it is "steady" now, due one period after it was *due*; retraces missed
+in a stall are dropped, not made up in a burst. The other ticks (AI, DSP, Bluetooth, IPC) are
+as before. `WRC_VI_STEADY=0` restores the old timing.
+
+| headless, same script | VI retraces per s | game clock | fps | audio |
+|---|---|---|---|---|
+| 04_01, 4K / 60, old timing (vi-old) | 58.96 | x0.998-1.003 | 57.0-60.0 | 0 underruns, 0 played twice |
+| 04_01, 4K / 60, steady (vi-new) | 59.94 | x0.998-1.002 | 52.4-60.0 (the lobby, switch off) | the same |
+| boot to 04_01 at 1x / 30, old timing (vi30-old) | 58.94 | x0.999-1.000 | 29.9-30.0 | the same |
+| boot to 04_01 at 1x / 30, steady (vi30-new) | 59.83 (a stall at the level load dropped retraces) | x0.993-1.006 | 29.4-30.0 | the same |
+
+What the retrace rate changes for the game: the VI interrupt and everything the SDK does in
+it come 1.6 % more often, as on the console. Movies follow their audio and the engine's
+frames its own limiter, so neither changed in these runs; not checked: anything that counts
+retraces over a long time, and the feel in the window.
+
+The presenter's 5-second line now counts retraces, copies published, copies never shown,
+wake-ups without a new copy and the time per present.
+
+**Seen live (run visvi1, 2026-11-14, 04_01, 4K / 60 fullscreen, AO + bounce + shadows,
+frames in flight, 240 s):** retraces 59.94 per second (screenshots) and 59.8-60.2 in every
+window of the presenter's count; game clock x0.997-1.002. Frames shown per second from 40 s on:
+median 59.0, mean 57.9 (visdefer1 with the old timing: median 57.4, mean 57.3); rendered: median
+59.9 in both. From 30 s on, 12,448 copies were published, 11,962 shown and 804 never shown,
+with 629 retraces that found no new copy: the rest of the gap is **two copies landing in one
+retrace interval and none in the next**, i.e. the copies' timing jitters around the retrace,
+not a slow present (0.3-4.4 ms per present). Windows with every frame shown alternate with
+windows that lose 20-146 (the worst at the level start, 30-35 s: 36-39 shown of 60).
+
+The display here runs at 239 Hz, so the retrace is the only thing between a frame and the
+screen. `WRC_PRESENT_AT_COPY=1` (opt-in, swapchain.cpp): while VI shows a picture the GPU made,
+the present thread shows the newest copy as soon as it is published instead of at the next
+retrace; never an older frame after a newer one; a VI picture the CPU drew (no copy went to
+that XFB) still comes from guest memory at the retrace, as before. The frame then reaches the
+screen up to one retrace earlier than VI would flip to it. In this mode "wake-ups without a new
+copy" also counts every retrace (they no longer present).
+
+**Seen live (run visatcopy1, 2026-11-14, same settings plus `WRC_PRESENT_AT_COPY=1`, 240 s):**
+every copy published was shown, in every 5-second window (0 never shown in the whole run).
+From 40 s on, frames per second:
+
+| run | retrace | presenting | shown: median / mean / lowest | rendered: median / mean |
+|---|---|---|---|---|
+| visdefer1 | 59.0 Hz (old) | at the retrace | 57.4 / 57.3 / 55.2 | 59.9 / 59.7 |
+| visvi1 | 59.94 Hz | at the retrace | 59.0 / 57.9 / 51.0 | 59.9 / 59.2 |
+| visatcopy1 | 59.94 Hz | at the copy | 59.8 / 59.5 / 55.6 | 59.8 / 59.5 |
+
+The windows below 59 in visatcopy1 are windows where the game rendered fewer (56.3-58.8), not
+lost frames. 1.3-5.1 ms per present, game clock x0.997-1.003, no error beyond the usual
+thread dump at the time limit. Not covered: frames the CPU draws (no movie played after the
+start in these runs: 0 guest-memory frames), the 1x GDI window, and a verdict on the
+feel. The verdict on visatcopy1: "Smooth, keep it". Both `WRC_FRAME_DEFER` and
+`WRC_PRESENT_AT_COPY` are PC defaults in windowed runs since then (launcher/main.cpp
+`apply_pc_defaults`; `=0` turns each off); headless runs keep them off, so automated runs stay
+comparable with the ones above.
+
+Movies with both on (run visrefl8, 2ede80e, another session): the logos and LevelIntro04.bik
+(24-95 s) played to the end with sound; every frame was shown (299-300 per 5 s, 0 never shown)
+and none came from guest memory. The game's Bink frames are drawn by the GPU and copied to the
+XFB like any other frame, so the "frames the CPU draws" path above is not what movies use.
+
+What limits the frame with both defaults on (visible run visrefl9, another session, 2026-11-15,
+04_01 for 270 s, 4K / 60 fullscreen, all four ray-traced effects including reflections):
+median 59.8 fps, 11 of 52 windows below 58, 0 frames never shown. The slow windows are of two
+kinds now, and neither is the XFB wait:
+- **GPU:** the pause menu (86-91 s, 48 fps, 16.8-17.2 ms GPU per frame) and two windows at
+  236-241 s (51-55 fps, 14.2-16.7 ms GPU); the CP thread's "wait" there is the frame before
+  still on the GPU.
+- **CP thread:** a firefight in a reading room with bookcases (271-276 s, 46-52 fps, 57 copies
+  per frame, vertices 6.3 + record 6.3 ms per frame, 175k triangles in the ray-traced scene,
+  GPU 14.3-14.9 ms). Vertex loading and recording (with ray tracing's scene build) are the next
+  CPU cost to cut.
+
 ## Test start points
 
 `WRC_OVERLAY=<dir>`: files in `<dir>` replace extracted files of the same path and size

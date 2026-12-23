@@ -29,6 +29,7 @@ bool g_want_frames = false;  // the window consumes frames
 void (*g_scanout_listener)(uint32_t, bool) = nullptr;
 void (*g_frame_listener)(const Frame&) = nullptr;
 bool (*g_frame_wanted)() = nullptr;
+void (*g_before_read)() = nullptr;
 
 uint8_t clamp8(int v) { return uint8_t(std::clamp(v, 0, 255)); }
 
@@ -77,6 +78,7 @@ void on_retrace(uint64_t frame) {
   bool shot = g_shot_frames.count(frame) || (g_shot_every && frame % g_shot_every == 0);
   bool listener = g_frame_listener && g_frame_wanted && g_frame_wanted();
   if (!shot && !g_want_frames && !listener) return;
+  if (g_before_read) g_before_read();
   Frame f;
   if (!convert(s, f)) return;
   if (shot) {
@@ -128,5 +130,6 @@ void set_frame_listener(void (*fn)(const Frame&), bool (*wants)()) {
   g_frame_listener = fn;
   g_frame_wanted = wants;
 }
+void set_before_read(void (*fn)()) { g_before_read = fn; }
 
 }  // namespace wrc::gx

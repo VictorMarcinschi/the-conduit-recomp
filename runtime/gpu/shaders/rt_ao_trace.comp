@@ -16,10 +16,10 @@ layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
 layout(set = 0, binding = 1) uniform sampler2D depth_tex;   // internal resolution
 layout(set = 0, binding = 2) uniform sampler2D normal_tex;  // internal resolution, view space, n * 0.5 + 0.5
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D out_ao;
-struct Attr {
-  vec2 uv;
-  uint color;  // RGBA8, R low
-  uint tex;    // renderer texture index, 0xFFFF none
+struct Attr {  // rt.cpp State::Attr
+  vec2 uv, uv2;
+  uint tex;    // renderer texture index of the base texture (low 16 bits), 0xFFFF none
+  float gr, gg, gb;
 };
 layout(set = 0, binding = 4, std430) readonly buffer Indices { uint idx[]; };
 layout(set = 0, binding = 5, std430) readonly buffer Attrs { Attr attr[]; };
@@ -50,11 +50,11 @@ layout(push_constant) uniform Push {
 // effects that need the hit's radiance) is not used here.
 vec3 hit_albedo(uint prim, vec2 bary) {
   uint i0 = idx[3u * prim], i1 = idx[3u * prim + 1u], i2 = idx[3u * prim + 2u];
-  uint t = attr[i0].tex;
+  uint t = attr[i0].tex & 0xFFFFu;
   if (t == 0xFFFFu) return vec3(0.5);
   vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
   vec2 uv = attr[i0].uv * w.x + attr[i1].uv * w.y + attr[i2].uv * w.z;
-  return textureLod(textures[nonuniformEXT(t & 0xFFFFu)], uv, 3.0).rgb;
+  return textureLod(textures[nonuniformEXT(t)], uv, 3.0).rgb;
 }
 
 // View-space z (negative in front of the camera) of a depth-buffer value; 1 when there is none.
@@ -98,7 +98,8 @@ void main() {
     float r = sqrt(u);
     vec3 dir = normalize(t * (r * cos(a)) + b * (r * sin(a)) + n * sqrt(max(0.0, 1.0 - u)));
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, o, bias, dir, pc.radius);
+    // mask 1: the pass's own geometry (not the level geometry kept for reflections)
+    rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0x01, o, bias, dir, pc.radius);
     while (rayQueryProceedEXT(q)) {
     }
     if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
@@ -126,7 +127,7 @@ void main() {
         float dist = length(dv);
         if (dist > pc.lamp + 2.0 * bias) {
           rayQueryEXT q;
-          rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, o, bias, dv / dist,
+          rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT, 0x01, o, bias, dv / dist,
                                 dist - pc.lamp);
           while (rayQueryProceedEXT(q)) {
           }

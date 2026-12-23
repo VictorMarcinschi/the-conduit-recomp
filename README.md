@@ -51,6 +51,8 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   - one-bounce indirect light that picks up the colour of nearby surfaces (`WRC_RT_GI=1`, **F7**),
   - shadows of the game's own local point / spot lights, such as rotating alarm beacons
     (`WRC_RT_SHADOWS=1`, **F8**).
+- **Dead enemies stay** where they fell until the next level loads instead of dissolving after a few
+  seconds (`WRC_KEEP_BODIES`, on by default in windowed runs).
 - **Performance work:** the GX command processor runs on its own thread, EFB copies to textures and
   depth copies stay on the GPU, GPU work is submitted early within the frame. On the test PC
   (RTX 5080) the game holds 60 fps at 4K in most scenes with all ray-traced effects on.
@@ -168,7 +170,8 @@ It reads the game from `gamedata\extracted` (`--gamedata DIR` for another place)
 Windows cursor again.
 
 In a window the PC additions are on by default: 60 fps, internal resolution matching the monitor,
-borderless fullscreen and all ray-traced effects. Headless runs keep the console behaviour. Each
+borderless fullscreen, all ray-traced effects, dead enemies that stay, and frames that go to the screen
+as soon as they are made. Headless runs keep the console behaviour. Each
 feature is an environment variable that turns it off or changes it; `WRC_PC_DEFAULTS=0` gives the
 console behaviour back. For example, 1440p and no ray tracing (PowerShell):
 
@@ -185,8 +188,12 @@ build\release\conduit.exe
 | `WRC_FULLSCREEN=0\|1` | Start windowed or in borderless fullscreen (F11 / Alt+Enter toggles) |
 | `WRC_PRESENT=gdi\|vulkan` | Presentation path (Vulkan swapchain by default when scaled) |
 | `WRC_RT_AO`, `WRC_RT_GI`, `WRC_RT_SHADOWS` `=0\|1` | Ray-traced AO / bounce light / local-light shadows (F6 / F7 / F8) |
+| `WRC_RT_REFL=1` | Ray-traced reflections (experimental, off by default; F9 toggles, F5 shows what reflects). `WRC_MATERIALS=<file>` overrides materials per texture hash |
 | `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |
+| `WRC_KEEP_BODIES=0\|1` | Dead enemies stay where they fell until the next level loads (default on in a window) |
+| `WRC_FRAME_DEFER=0\|1` | The renderer records the next frame while the GPU finishes the last one (default on in a window) |
+| `WRC_PRESENT_AT_COPY=0\|1` | Each frame is shown when it is made instead of at the next video retrace (default on in a window) |
 
 Developer runs (headless, bounded, scripted input, screenshots, captures):
 `tools\boot_headless.ps1` and `tools\boot_visible.ps1`, documented in [docs/RUNTIME.md](docs/RUNTIME.md)

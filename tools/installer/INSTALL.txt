@@ -41,7 +41,7 @@ INSTALLING
      - checks this PC and the build tools (buttons open the Visual Studio Installer or the Vulkan SDK page),
      - asks for your extracted game files: copied into gamedata\extracted, or read where they are,
      - lets you choose the PC additions (all on by default: 60 fps, resolution fit to your display,
-       fullscreen, ray-traced ambient occlusion, bounce light and shadows),
+       fullscreen, ray-traced ambient occlusion, bounce light and shadows; dead enemies also stay),
      - checks every game file (size and SHA-1), recompiles the game's code and builds the game
        (5 to 15 minutes in all; the PC stays usable),
      - offers shortcuts on the desktop and in the Start menu (with the emblem from your disc's banner) and
@@ -77,7 +77,7 @@ Window keys:
 PC additions: the game starts with 60 fps, a resolution fit to your display, fullscreen and the ray-traced
 extras on. Each can be turned off in the wizard, or by a line in play.cmd (README.md lists the WRC_* switches):
     set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_RT_AO=0   set WRC_RT_GI=0
-    set WRC_RT_SHADOWS=0   or all at once:  set WRC_PC_DEFAULTS=0
+    set WRC_RT_SHADOWS=0   set WRC_KEEP_BODIES=0   or all at once:  set WRC_PC_DEFAULTS=0
 (the shortcuts then have to start play.cmd: run setup.exe again and untick the additions there).
 
 Online play (Nintendo WFC), Wii Speak and WiiConnect24 are not available.

@@ -1,0 +1,161 @@
+#version 460
+// Ray-traced reflections (runtime/gpu/rt.cpp, docs/GX_RCJP8P.md "Ray-traced reflections"): per
+// pixel of a reflective surface (material target: gx_uber.frag out_mat, from gpu/materials) one
+// ray along the mirrored view direction, spread by the roughness, against this frame's view-space
+// scene. Output: RGB = what the ray sees, A = the surface's view distance (0: no reflection here).
+// What a ray sees, in this order:
+//   - the hit point is on screen and visible: the frame's own colour there (exact: it is the
+//     game's shading of that surface);
+//   - a hit elsewhere: its base texture x its light texture x the draw's gain (the scene's materials);
+//   - no hit, and the ray leaves through a pixel where nothing was drawn into the depth buffer
+//     (sky): the frame's colour there;
+//   - else an ambient colour (part of the previous frame's average picture).
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
+layout(set = 0, binding = 1) uniform sampler2D depth_tex;   // internal resolution
+layout(set = 0, binding = 2) uniform sampler2D normal_tex;  // internal resolution, view space, n * 0.5 + 0.5
+layout(set = 0, binding = 3) uniform sampler2D mat_tex;     // R reflectance, G roughness, B class (+ 8 table), A matrix slot
+struct Attr {  // rt.cpp State::Attr
+  vec2 uv, uv2;      // base / light texture coordinate
+  uint tex;          // renderer texture indices: base (low 16 bits), light (high), 0xFFFF none
+  float gr, gg, gb;  // what the draw's stages make of base x light at this vertex
+};
+layout(set = 0, binding = 4, std430) readonly buffer Indices { uint idx[]; };
+layout(set = 0, binding = 5, std430) readonly buffer Attrs { Attr attr[]; };
+layout(set = 0, binding = 6) uniform sampler2D color_tex;   // the scene colour so far (internal resolution)
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D out_refl;
+// The level geometry kept from earlier frames (instance 1 of the scene, in world space): what the
+// game does not draw this frame because it is outside the view.
+layout(set = 0, binding = 8, std430) readonly buffer KeptIndices { uint kidx[]; };
+layout(set = 0, binding = 9, std430) readonly buffer KeptAttrs { Attr kattr[]; };
+layout(set = 1, binding = 2) uniform sampler2D textures[];  // the renderer's texture table
+
+layout(push_constant) uniform Push {
+  vec4 proj0;     // XF projection p0 p1 p2 p3 (perspective)
+  vec4 proj1;     // p4 p5, viewport z range / 2^24, far z / 2^24
+  vec4 vp;        // viewport wd, ht, x origin, y origin (EFB pixels, scissor offset applied)
+  ivec4 rect;     // reflection pixels to fill: x0 y0 x1 y1
+  vec4 ambient;   // RGB: colour of a ray that sees nothing; A: brightness of texture x vertex light against the frame
+  float full_per_px;  // internal-resolution pixels per reflection pixel
+  float inv_scale;    // EFB pixels per internal-resolution pixel
+  float max_dist;
+  uint debug;         // 2: primary rays shaded by the scene's materials (to compare with the game's picture); 4: where rays end;
+                      // 5: no reuse of the frame's colour; 6: the normals the rays start from
+  vec4 up;            // the world's up direction in view space (the floor class reflects only facing up)
+  uint world_slot;    // position matrix slot of the level's static geometry: only that reflects, unless the table says so
+} pc;
+
+#include "rt_surface.glsl"
+
+float view_z(float d) {
+  float den = d - pc.proj1.w + pc.proj1.z * pc.proj1.x;
+  return den < -1e-9 ? -pc.proj1.z * pc.proj1.y / den : 1.0;
+}
+
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+// internal-resolution pixel a view-space point projects to
+vec2 to_pixel(vec3 P) {
+  vec2 e = vec2(pc.vp.z + pc.vp.x * (pc.proj0.x * P.x + pc.proj0.y * P.z) / -P.z,
+                pc.vp.w + pc.vp.y * (pc.proj0.z * P.y + pc.proj0.w * P.z) / -P.z);
+  return e / pc.inv_scale;
+}
+bool on_screen(vec2 px) {
+  vec2 lo = vec2(pc.rect.xy) * pc.full_per_px, hi = vec2(pc.rect.zw) * pc.full_per_px;
+  return all(greaterThanEqual(px, lo)) && all(lessThan(px, hi));
+}
+
+vec3 material_shade(bool kept, uint prim, vec2 bary, float lod) {
+  Attr a0, a1, a2;
+  if (kept) {
+    a0 = kattr[kidx[3u * prim]], a1 = kattr[kidx[3u * prim + 1u]], a2 = kattr[kidx[3u * prim + 2u]];
+  } else {
+    a0 = attr[idx[3u * prim]], a1 = attr[idx[3u * prim + 1u]], a2 = attr[idx[3u * prim + 2u]];
+  }
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
+  vec3 c = vec3(a0.gr, a0.gg, a0.gb) * w.x + vec3(a1.gr, a1.gg, a1.gb) * w.y + vec3(a2.gr, a2.gg, a2.gb) * w.z;
+  uint t = a0.tex & 0xFFFFu, t2 = a0.tex >> 16;
+  if (t != 0xFFFFu) c *= textureLod(textures[nonuniformEXT(t)], a0.uv * w.x + a1.uv * w.y + a2.uv * w.z, lod).rgb;
+  if (t2 != 0xFFFFu) c *= textureLod(textures[nonuniformEXT(t2)], a0.uv2 * w.x + a1.uv2 * w.y + a2.uv2 * w.z, 0.0).rgb;
+  // The game's stages clamp at white; the gain measured at mid-grey can overshoot (x2 and x4
+  // stages: 4.0 on a character's head in level 04_01).
+  return min(c * pc.ambient.a, vec3(1.0));
+}
+
+vec3 trace(vec3 o, float tmin, vec3 dir, float lod, bool reuse) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, scene, gl_RayFlagsOpaqueEXT, 0xFF, o, tmin, dir, pc.max_dist);
+  while (rayQueryProceedEXT(q)) {
+  }
+  if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+    vec3 H = o + dir * rayQueryGetIntersectionTEXT(q, true);
+    // debug view 4: where the ray ended. Green: the pass's own geometry; blue: level geometry kept from earlier frames
+    if (pc.debug == 4u) return rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) == 1 ? vec3(0.1, 0.3, 1.0) : vec3(0.1, 0.7, 0.1);
+    if (reuse && pc.debug != 5u && H.z < -1e-3) {  // debug 5: no reuse of the frame's colour (development)
+      vec2 px = to_pixel(H);
+      if (on_screen(px)) {
+        float zs = view_z(texelFetch(depth_tex, ivec2(px), 0).r);
+        if (abs(zs - H.z) < 0.03 - 0.02 * H.z) return texelFetch(color_tex, ivec2(px), 0).rgb;
+      }
+    }
+    return material_shade(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) == 1, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)),
+                          rayQueryGetIntersectionBarycentricsEXT(q, true), lod);
+  }
+  if (pc.debug == 4u) return vec3(0.8, 0.05, 0.05);  // red: nothing
+  if (reuse && dir.z < -1e-3) {  // out through the screen: the sky when nothing is in front of it
+    vec2 px = to_pixel(o + dir * 1e5);
+    if (on_screen(px) && texelFetch(depth_tex, ivec2(px), 0).r >= 1.0) return texelFetch(color_tex, ivec2(px), 0).rgb;
+  }
+  return pc.ambient.rgb;
+}
+
+void main() {
+  ivec2 p = pc.rect.xy + ivec2(gl_GlobalInvocationID.xy);
+  if (p.x >= pc.rect.z || p.y >= pc.rect.w) return;
+  ivec2 fp = ivec2((vec2(p) + 0.5) * pc.full_per_px);
+  float d = texelFetch(depth_tex, fp, 0).r;
+  float z = view_z(d);
+  vec4 m = texelFetch(mat_tex, fp, 0);
+  uint mb = uint(m.b * 255.0 + 0.5), cls = mb & 7u;
+  bool live = m.r > 0.0 && ((mb & 8u) != 0u || uint(m.a * 255.0 + 0.5) == pc.world_slot);
+  if (d >= 1.0 || z >= -1e-3 || (!live && pc.debug != 2u)) {
+    imageStore(out_refl, p, vec4(0.0));
+    return;
+  }
+  vec2 e = (vec2(fp) + 0.5) * pc.inv_scale;  // EFB pixel coordinate
+  vec3 P = vec3(((e.x - pc.vp.z) / pc.vp.x * -z - pc.proj0.y * z) / pc.proj0.x,
+                ((e.y - pc.vp.w) / pc.vp.y * -z - pc.proj0.w * z) / pc.proj0.z, z);
+  vec3 V = normalize(P);  // from the camera to the surface
+  if (pc.debug == 2u) {
+    imageStore(out_refl, p, vec4(trace(vec3(0.0), 0.01, V, 0.0, false), -z));
+    return;
+  }
+  vec3 n = normalize(texelFetch(normal_tex, fp, 0).xyz * 2.0 - 1.0);
+  if (dot(n, V) > 0.0) n = -n;
+  n = rt_refl_normal(fp, P, n);  // floors are flat, whatever their vertex normals say (rt_surface.glsl)
+  if (pc.debug == 6u) {  // development: the normals the rays start from
+    imageStore(out_refl, p, vec4((n * 0.5 + 0.5) * 0.35, -z));  // dim: the game's bloom follows
+    return;
+  }
+  if (cls == 2u && dot(n, pc.up.xyz) < 0.8) {  // the floor class, not facing up
+    imageStore(out_refl, p, vec4(0.0));
+    return;
+  }
+  float rough = m.g;
+  // The mirror direction, pushed off by the roughness: 16 directions over a disc around it, laid
+  // out on a fixed 4 x 4 screen pattern (the filter passes average them; nothing changes from
+  // frame to frame).
+  vec3 R = reflect(V, n);
+  const int kOrder[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+  int si = kOrder[(p.x & 3) + 4 * (p.y & 3)];
+  float rr = sqrt((float(si) + 0.5) / 16.0), a = 6.2831853 * (float(bitfieldReverse(uint(si)) >> 28) + 0.5) / 16.0;
+  vec3 tx = normalize(abs(R.y) < 0.9 ? cross(R, vec3(0.0, 1.0, 0.0)) : cross(R, vec3(1.0, 0.0, 0.0)));
+  vec3 dir = normalize(R + (tx * cos(a) + cross(R, tx) * sin(a)) * (rr * rough * rough * 1.5));
+  if (dot(dir, n) < 0.02) dir = normalize(dir + n * (0.04 - dot(dir, n)));
+  float bias = 0.01 + z * z * 2.5e-5;
+  imageStore(out_refl, p, vec4(trace(P + n * bias, bias, dir, 1.0 + rough * 4.0, true), -z));
+}

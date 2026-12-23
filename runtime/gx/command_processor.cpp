@@ -33,6 +33,7 @@
 #include <thread>
 
 #include "core/log.h"
+#include "core/profiler.h"
 #include "cpu/guest.h"
 #include "gx/capture.h"
 #include "gx/gx.h"
@@ -61,6 +62,17 @@ uint64_t g_fifo_stalls = 0;
 std::atomic<uint64_t> g_fifo_written{0};  // bytes burst into the linked FIFO (wait probe)
 std::atomic<uint64_t> g_cp_progress_ms{0};  // last time the CP consumed commands (steady clock)
 uint64_t now_ms() { return GetTickCount64(); }
+// Who waits for whom (WRC_WAIT_PROBE=1, the renderer's 5-second line): performance-counter ticks
+// the CP thread had nothing to parse, and ticks a game thread waited for FIFO space. Off by
+// default: the CP thread goes idle after almost every burst, and two clock reads each time were
+// ~4 % of its samples (profile defer-base-phases).
+bool g_time_waits = false;
+std::atomic<uint64_t> g_cp_idle_ticks{0}, g_cpu_stall_ticks{0};
+uint64_t ticks() {
+  LARGE_INTEGER t;
+  QueryPerformanceCounter(&t);
+  return uint64_t(t.QuadPart);
+}
 
 void kick_cp() {
   if (g_cp_sleeping.load(std::memory_order_seq_cst)) SetEvent(g_cp_event);
@@ -189,9 +201,11 @@ void gp_run() {
 
 void cp_thread() {
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+  profiler_start_thread("cp");  // WRC_PROFILE_THREAD=cp
   for (;;) {
     if (gp_step()) continue;
     // Nothing to do (or a command waits for more bytes): spin a moment, then sleep until kicked.
+    const uint64_t idle0 = g_time_waits ? ticks() : 0;
     bool more = false;
     for (int i = 0; i < 4000 && !more; ++i) {  // ~20-50 us
       YieldProcessor();
@@ -199,10 +213,12 @@ void cp_thread() {
       if (wp == g_end_a.load()) wp = g_base_a.load();
       more = (g_ctrl_a.load() & 1) && g_rp_a.load() != wp;
     }
-    if (more) continue;
-    g_cp_sleeping.store(1, std::memory_order_seq_cst);
-    WaitForSingleObject(g_cp_event, 2);  // the 2 ms bound only guards against a missed kick
-    g_cp_sleeping.store(0, std::memory_order_seq_cst);
+    if (!more) {
+      g_cp_sleeping.store(1, std::memory_order_seq_cst);
+      WaitForSingleObject(g_cp_event, 2);  // the 2 ms bound only guards against a missed kick
+      g_cp_sleeping.store(0, std::memory_order_seq_cst);
+    }
+    if (g_time_waits) g_cp_idle_ticks.fetch_add(ticks() - idle0, std::memory_order_relaxed);
   }
 }
 
@@ -263,10 +279,12 @@ void wait_for_space(uint32_t a) {
     (void)a;
     if (used + 32 + 4096 < size) return;  // keep a margin: the CP may be mid-command at rp
     if (!g_fifo_stalls++) log_write(LogLevel::Info, "GX: FIFO full, the game thread waits for the CP thread (counted)");
+    const uint64_t stall0 = ticks();
     g_cpu_waiting.store(1, std::memory_order_seq_cst);
     kick_cp();
     WaitForSingleObject(g_cpu_event, 1);
     g_cpu_waiting.store(0, std::memory_order_seq_cst);
+    g_cpu_stall_ticks.fetch_add(ticks() - stall0, std::memory_order_relaxed);
   }
 }
 
@@ -356,6 +374,13 @@ void gx_init() {
   h.token = &on_token;
   h.efb_copy = &on_efb_copy;
   h.fifo_written = [] { return g_fifo_written.load(std::memory_order_relaxed); };
+  g_time_waits = std::getenv("WRC_WAIT_PROBE") != nullptr;
+  if (g_time_waits) h.cp_times = [](double* idle_ms, double* stall_ms) {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    *idle_ms = double(g_cp_idle_ticks.load(std::memory_order_relaxed)) * 1000.0 / double(f.QuadPart);
+    *stall_ms = double(g_cpu_stall_ticks.load(std::memory_order_relaxed)) * 1000.0 / double(f.QuadPart);
+  };
   capture_init();
   std::memset(g_cpr, 0, sizeof g_cpr);
   std::memset(g_pe, 0, sizeof g_pe);

@@ -42,7 +42,13 @@ right mouse = B.
 Menu / gameplay mode comes from the game (title symbols, found by memory diffs, runs pflag /
 pflag2 / modechk): `GameLevelLoaded` 0x80624A90 (word) is 0 in the front-end and non-zero from
 the moment a level starts loading, through streaming into the next part; `GamePausedFlag`
-0x80624A64 (byte) is 1 while the pause menu is up. Gameplay = level loaded and not paused.
+0x80624A64 (byte) is 1 while the pause menu is up. Gameplay = (level word set, or the player
+strat read the pointer in the last second) and not paused. The player strat calls the strat
+native `ass_WiiGetPointerPos` once per frame while it is in control, in every level; the level
+word alone is 0 during all of 04_01's gameplay (run mode0401), which left 04_01 in menu bindings
+without direct aim (visible run visrefl5, 2026-11-14; fixed and checked in 04_01 and
+03_01, runs modefix04_01 / modefix03_01). After 3 s unpaused without a pointer read (front-end,
+level end, death, long cutscene) the next player starts with a level view and no use prompt.
 (The first version used a byte of 0x8074CF94, which is part of a 32-bit value, not a flag: it
 flipped when 01_02 streamed in and left the menu bindings on, live run liveaim.) The meaning
 of Esc and pad B is fixed when the key goes down (pausing flips the mode while Esc is held).
@@ -136,7 +142,14 @@ default for runs with real input devices. Headless runs keep the pointer model u
   counts since the last frame to that strat's body yaw, and keeps its own pitch, which it writes
   into the camera strat's pitch before the script runs and again in the camera native (after the script
   recomputed it, before the camera and the shot read it).
-- Mouse counts are taken once per game frame; counts no strat takes for 0.2 s (cutscene, death)
+- Mouse counts are taken once per game frame, straight from the window's raw input at that
+  moment, and the right stick turns by its rate times the frame's real duration. (Until
+  2026-11-14 they went through the 10 ms input poll: at 60 fps a frame got one or two polls' worth
+  of motion, the turn speed alternated, and the weapon's sway trembled while turning (seen in a
+  recording). Run smoothaim: per-frame turn = 300.0 counts/s, spread 0.2, where the poll path gave
+  3 / 6 / 9 / 12 counts per frame. Pad script `mx` / `my` are now a steady rate like a mouse.
+  `WRC_AIM_LOG=1` logs each frame's turn. Live check: smooth, visible run livesmooth in 04_01,
+  fullscreen, 60 fps.) Counts no strat takes for 0.2 s (cutscene, death)
   are dropped. Pitch is kept across pause and reset to level when a new player strat appears
   (level start, respawn) or the game returns to the front-end.
 - Checked headless (runs directaim1-3, scripted `mx` / `my` motion): turn left / right with yaw

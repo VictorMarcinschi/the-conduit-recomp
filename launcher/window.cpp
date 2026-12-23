@@ -179,6 +179,14 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         gpu::rt_shadows_toggle();
         return 0;
       }
+      if (wp == VK_F9 && !(lp & 0x40000000)) {  // F9: ray-traced reflections on / off (WRC_RT_REFL=1 runs)
+        gpu::rt_refl_toggle();
+        return 0;
+      }
+      if (wp == VK_F5 && !(lp & 0x40000000)) {  // F5: next reflection debug view (material classes, ...)
+        gpu::rt_refl_debug();
+        return 0;
+      }
 #endif
       input::input_key(uint32_t(wp), true);
       return 0;

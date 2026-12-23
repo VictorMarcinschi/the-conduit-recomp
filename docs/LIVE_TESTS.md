@@ -5,6 +5,77 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
+- **RecompLauncher by hand** (2026-12-23, docs/PACKAGING.md "RecompLauncher"). In RecompLauncher, add the
+  game from the release zip (or `recomplauncher.json` of a local build), choose the extracted DATA partition,
+  press Set Up: the progress bar should move through the six steps and end ready to play; press Set Up again:
+  "Already built" at once. Then start it, change a few settings (window mode, 30 fps, reflections on) and
+  check they take effect; Saves / Open Logs Folder open `recompdata\user\nand\...` / `recompdata\logs`.
+  Also try a wrong folder (it should ask for the folder again). Automated: the setup step in a fresh unpacked
+  release (wrong folder, full setup, rerun) and a headless start through TheConduit.exe.
+
+- **Frames in flight** (2026-11-14, opt-in, docs/PERFORMANCE.md "The wait at the frame's XFB
+  copy"). `$env:WRC_FRAME_DEFER='1'`, then `tools\boot_visible.ps1` with the usual windowed
+  defaults (4K / 60 fullscreen, ray-traced effects) in a place that drops below 60 without it:
+  04_01's lobby with the two agents and its mirror floor. Expected: 60 fps there (headless:
+  52-53 -> 60 with effects off, 49 -> 59 with AO + bounce + shadows; the scope in 03_01 57 ->
+  60), the same picture, no flicker. The log's 5-second renderer line
+  ends with `frames in flight: ...` and shows `GPU waits per XFB copy 0.00`. Report: any hang
+  (the first version hung a few seconds into a level: the picture froze while the music played
+  on), one-frame flicker of the whole picture or of glowing / blurred parts (bloom, the scope's
+  blur), a picture that lags the mouse more than before, tearing or a stale frame in a 1x GDI
+  window (`WRC_PRESENT=gdi`), anything odd while zoomed with the scope.
+  Status: a PC default in windowed runs since 2026-11-14 (after runs visdefer1 and visatcopy1).
+  Headless (04_01, 03_01 with and without the scope, 01_01; replays identical to
+  the switch off), then **seen live 2026-11-14** (run visdefer1, 04_01, 4K / 60 fullscreen, AO +
+  bounce + shadows, reflections off, 194 s, scope used): live verdict "All stable. FPS at
+  around 58." The game rendered 58.6-60.0 fps in every 5-second window (median 59.9, none below
+  58; the same level without the switch, run visrefl7 with reflections on: 48.7-60.0, median
+  58.6, 21 of 54 windows below 58); no "sampled" wait, the frame before never waited for more
+  than 0.02 ms per frame. The 58 on screen is the presenter: it showed 55.2-58.0 frames per
+  second (median 57.4) of those rendered, as in runs without the switch (livebodies3: median
+  57.4 of 59.8 rendered). That gap is the presenter's own and is open. Still opt-in: whether it
+  becomes a default was decided after visatcopy1. Not seen: a 1x GDI window, other levels, a fight.
+
+- **VI retrace at its real rate** (2026-11-14, default; `WRC_VI_STEADY=0` = as before;
+  docs/PERFORMANCE.md "Frames that never reach the screen"). The emulated retrace ran at 59.0
+  Hz instead of 59.94, so the screen got at most 59 of 60 frames (57.4 in the runs). Any
+  windowed run at 60 fps. Expected: an on-screen frame counter closer to 60 than the 58 of run
+  visdefer1; movies in sync, music and speech at their usual speed, nothing faster or slower.
+  The log's `presenter:` lines now end with `... retraces, ... copies published, ... never
+  shown, ... wake-ups without a new copy, ... ms per present`: send them back, they say where
+  the remaining frames go. Report: judder that was not there, sound out of step with a movie.
+  Status: headless (retrace 59.94 per second, game clock x1.00, audio unchanged), then live
+  run visvi1 (04_01, 4K / 60 fullscreen, frames in flight): retraces 60 per second, frames shown
+  median 59.0 per second (57.4 before), game clock x1.00; no verdict given yet on the feel.
+  Next: `$env:WRC_PRESENT_AT_COPY='1'` in the same run (shows each frame when it is made, the
+  display runs at 239 Hz); expected: shown frames equal to rendered, the counter at 60.
+  Report: judder, frames out of order (a jerk back), movies or menus that look wrong.
+  Live run visatcopy1 (with it): every frame made was shown (0 never shown), shown frames
+  median 59.8 per second for 59.8 rendered. **Verdict: "Smooth, keep it"**: frames in
+  flight and presenting at the copy are PC defaults in windowed runs since 2026-11-14
+  (`WRC_FRAME_DEFER=0` / `WRC_PRESENT_AT_COPY=0` off, setup `-PcOff frames,present`).
+  Movies with both on (run visrefl8, another session, 2ede80e): the logos and LevelIntro04.bik
+  (24-95 s) played to the end with sound, briefing pages advancing; the presenter showed every
+  frame (299-300 per 5 s, 0 never shown) and none from guest memory: the game's Bink frames are
+  drawn by the GPU and copied to the XFB like any other frame, so the guest-memory path was not
+  used. Still open: the 1x GDI window, other levels.
+
+- **Dead enemies stay** (2026-11-14, opt-in, docs/STRATS_RCJP8P.md). `$env:WRC_KEEP_BODIES='1'`,
+  then `tools\boot_visible.ps1` and play a fight (02_01's airport has Hybrid soldiers early).
+  Expected: a killed enemy falls and stays as it fell, with its normal skin and shadow; no dust
+  puff, no "decay" sound, no dissolving after ~4 s; bodies do not block you or bullets; they are
+  gone after the next level load. Log: `bodies: kept ...`. Report: an enemy type that still
+  dissolves (name it and the level), bodies that flicker, stand back up, slide, or float, a fight
+  or door that no longer opens after clearing the room, frame rate in a room full of bodies.
+  Status: live run livebodies1 (2026-11-14): Hybrid_Suit bodies stuck in the dissolve, looping (the
+  suit material goes to `death_decomposeB`, which was not matched); fixed, to be checked again live.
+  Live run livebodies2: no dissolve, but suit bodies blinked out for ~2 s of every ~4 s (the death
+  script fades their alpha); fixed (alpha writes refused for kept bodies), to be checked again live.
+  F12 captures work again (seven written in livebodies2).
+  **Seen live 2026-11-14** (run livebodies3, 02_01, 4K / 60 fullscreen, three Hybrid_Suit kills): live
+  verdict "looked right"; 53-60 fps, no errors. Made a PC default the same day.
+  Still open: other enemy families (later levels) and the bodies going away at a level load.
+
 - **Installation wizard and uninstaller by hand** (2026-11-12, docs/PACKAGING.md). Build the package
   (`powershell -ExecutionPolicy Bypass -File tools\installer\make_package.ps1`), copy
   `package\The Conduit` to a new folder (for example `D:\Games\The Conduit`) and double-click
@@ -55,6 +126,59 @@ what to test, where, which switch, what result means what, status.
   **seen live 2026-11-12** (run visrtsh1, 4K / 60 fullscreen, shadows + AO + bounce): live verdict: looked
   good; F8 / F7 / F6 all used; median 59.6 fps, lowest 5-second interval 54.8. Stays opt-in.
 
+- **Ray-traced reflections** (2026-11-14, opt-in, branch `rt-reflections`). `$env:WRC_RT_REFL='1'`
+  (with or without the other RT switches). Best place: level 02_01 (`$env:WRC_OVERLAY` =
+  `userdata/overlay/level02_01`), the airport hall: the polished floor should reflect the lit
+  billboard, the ceiling lights and the counters. Also 05_01 (desk fronts), 03_01 / 01_01 (painted
+  walls and floors at flat angles, metal props). **F9** switches the reflections off / on; **F5**
+  steps through the debug views (material classes: grey matte, green painted, blue floor, yellow
+  metal, red emissive; the scene by primary rays; reflections alone; off). Expected: reflections
+  that follow the camera, blurrier on rougher surfaces, nothing on plain concrete walls. Known:
+  only what is on screen or in view can be reflected (edges where it ends), sharp reflections are
+  soft at 4K, a fixed fine pattern on rough reflections. Report: surfaces that are too shiny or too
+  dull (with the F5 class view they can be named for the table), wrong colours or brightness in a
+  reflection, flicker, frame rate. Status: run visrefl1 (2026-11-14, 4K / 60 fullscreen, all four
+  effects): "many textures are smudged" (the reflection was laid over the textures; now only
+  what is brighter than the surface is added, checked on that run's two captures at 4K). F9 / F5
+  not pressed; 46-60 fps in gameplay, 16-24 fps in the level's first ten seconds (not reproduced
+  headless). Run visrefl2 (the new blend): the floor there is carpet and reflected; bags and
+  suitcases smudgy; NPCs' clothes smudged and reflective. Now: nothing is taken for metal or a
+  glossy floor without a table entry, grainy textures (carpet, fabric) and characters / props do
+  not reflect, reflections are traced at full resolution and sharp. Little reflects until the
+  table is filled per level. F5's first view shows what does (grey = matte). Run visrefl3: the
+  metal detector mirrored the skybox at some angles (rays towards walls that were not drawn that
+  frame ended on the sky dome): the sky now gives nothing off screen; reflections traced at 3x the
+  EFB after 35-38 fps at the gate. **Stage 2** since: level geometry is kept once seen, so the
+  gate and other mirrors should show the hall behind you too after you have looked around; F5's
+  fourth view colours reflections by where the ray ended (green drawn this frame, blue kept, red
+  nothing). **Seen live 2026-11-14** (run visrefl4, 4K / 60 fullscreen, all four effects): the gate's
+  reflections "looked good"; no complaint about carpet, bags, suits or sky; 40-60 fps with another
+  project's run sharing the GPU. Stays opt-in. **Table filled, first round** (93 entries from 43 start
+  points): polished floors and marble in 04_01 (the Library's lobby), 05_03, 06_05; metal doors,
+  shutters, ducts, chrome and brass, cars in 07_01. Checked on 4K replays only, to see live: best
+  04_01 and 06_05. Report surfaces that reflect and should not, or the other way round (F5's
+  first view shows the class). Open: the sub-levels not surveyed, glass.
+  Run visrefl5 (04_01, 4K / 60 fullscreen, all four): white suits and no direct aim (both fixed
+  on main, merged into the branch), and "the reflections on the floor are distorted": a pale
+  patch across the corridor floor, from floor normals bent for the game's gloss; floors are
+  mirrored about the world's up now (docs/GX_RCJP8P.md). **To see again live in 04_01**: the
+  corridor and lobby floors (clean mirror of doors, columns, vault, bodies; no patches), the
+  suits black, the aim. Also worth a look: the train in 01_04 (its cab's metal trim beside the
+  lit advertisement).
+  **Seen live 2026-11-14** (run visrefl6, 04_01, 4K / 60 fullscreen, all four, merged build):
+  "looks better, but performance is really down; the house walls should not be reflective,
+  they are stone walls". Since then stone reflects only as a floor and nothing reflects without
+  a table entry. **To see again**: no wall mirrors in 04_01; F5's first view shows what reflects
+  (blue floors, green varnished wood, yellow metal, grey everything else). Frame rate: judge it
+  with no other game running (two were on the GPU around that run), F9 toggles the reflections
+  for a comparison in place. **Seen live 2026-11-14** (run visrefl7, 04_01, same settings, GPU
+  free of other games): "looked good", walls and frame rate (median 58.6 fps, lowest 5 s 48.7).
+  Again after the merge with frames in flight on (run visrefl9, 2026-11-15, 270 s of play,
+  through a reading room's bookcases too): "looked good", median 59.8 fps; dips only in the pause
+  menu and one firefight among the bookcases (46-52). Pad scripts for 04_01 must press A until
+  about 43 s: a slow boot otherwise leaves the level's intro movie waiting on Continue.
+  Stays opt-in. Open: the train in 01_04, the sub-levels not surveyed, glass.
+
 - **Mouse cursor hidden over the game** (2026-11-12). The Windows cursor is not drawn over the
   focused game window (gameplay and menus; the game draws its own pointer); F1 shows it until
   the next capture. Status: live run visrtao1: good.
@@ -86,6 +210,17 @@ what to test, where, which switch, what result means what, status.
 
 ## Done
 
+- **Bump and gloss on characters, world and weapons** (2026-11-14, always on, docs/GX_RCJP8P.md
+  "Bump stages and add previous"). Any visible run; 04_01 (`userdata\overlay\level04_01`) for the
+  suit enemies. Expected: the agents' suits are black with a thin light rim instead of grey-white;
+  weapons show their shape and a soft reflection of the surroundings instead of flat black; walls
+  and floors show some relief. Report: a surface that glitters, flickers or swims when the camera
+  turns, anything too bright or too shiny compared with the console / Dolphin, and whether the
+  whole picture now looks too bright in 02_01.
+  Run vissuits1 (2026-11-14, 04_01, 4K / 60 fullscreen with the ray-traced effects on, 57-60 fps,
+  106 s: the opening cutscene with the two agents, then a fight): suits black in the cutscene and
+  in combat. **Verdict 2026-11-14: "All good, suits look right."** Not compared against the
+  console / Dolphin, and 02_01 (a little brighter overall since this change) was not looked at.
 - **Window opens and closes cleanly** (Phase 5, 2026-11-10). `tools\boot_visible.ps1 -Seconds 30`
   (or `build\debug\conduit.exe --seconds 30` without `--headless`): a 1280x720 window "The
   Conduit (recompiled)" with a uniformly green 16:9 picture (empty XFB until the Phase 6
