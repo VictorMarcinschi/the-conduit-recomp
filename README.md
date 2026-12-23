@@ -2,6 +2,8 @@
 
 # The Conduit Recomp
 
+<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+
 A native Windows build of High Voltage Software's *The Conduit* (Wii, 2009), made by **statically
 recompiling** the game's own PowerPC (Broadway) code into C++ and compiling that into a Windows x64
 executable. There is **no emulator** underneath: the game's code runs as x86-64 code, the Wii's
@@ -82,14 +84,23 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   Ninja components, the [Vulkan SDK](https://vulkan.lunarg.com/) 1.3 or newer (for the headers,
   loader and `glslangValidator`), and Python 3.12.
 
-## Installing with the wizard
+## Installing a release
 
-`tools\installer\make_package.ps1` builds an install-ready package (`package\The Conduit\`, no game
-data in it) with `setup.exe`: a Windows wizard that checks the prerequisites below, takes your
-extracted DATA partition, verifies every file, recompiles and builds the game, and creates
-shortcuts and a Settings > Apps entry; `setup.exe --uninstall` removes it again and keeps your saves
-and game files unless you untick them. Details: [docs/PACKAGING.md](docs/PACKAGING.md); the user's
-guide is `tools/installer/INSTALL.txt`. The manual steps follow.
+Each [release](https://github.com/VictorMarcinschi/the-conduit-recomp/releases) is a portable zip,
+`TheConduitRecomp-<version>-Windows-x64.zip`, with no game data and no installer: unpack it into a
+folder of its own. The game is then built on your PC from your own extracted DATA partition (the
+build tools in [What you need](#what-you-need) must be installed first; 5 to 15 minutes):
+
+- **With [RecompLauncher](https://recomplauncher.com):** add the game, choose your extracted folder
+  when it asks and press Set Up (it runs `TheConduit.exe --prepare`, from `recomplauncher.json`).
+  Its settings page has the PC additions; saves go to `recompdata\user`.
+- **Without it:** `setup.cmd -GameFolder "<your extracted folder>"` in the unpacked folder does the
+  same in a console and makes `play.cmd` and shortcuts. Start the game with `TheConduit.exe` or
+  `play.cmd`.
+
+Either way every game file is checked against the PAL disc (size and SHA-1) before anything is
+built; a rerun skips what is already done. Details: [docs/PACKAGING.md](docs/PACKAGING.md); the
+player's guide is `INSTALL.txt` in the zip. The manual steps follow.
 
 ## Building
 
