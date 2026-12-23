@@ -1,0 +1,155 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "The Conduit Recomp",
+  "repo": "VictorMarcinschi/the-conduit-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your extracted DATA partition of The Conduit (Wii, Europe / PAL, RCJP8P): the folder with sys and files.",
+      "help": "Extract it from your own disc image with Dolphin (Properties > Filesystem > Data Partition > Extract Entire Partition) or DolphinTool. The setup checks every file and keeps a copy in the game's folder.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "sys/main.dol" }
+    }
+  ],
+  "start": {
+    "program": ["TheConduit.exe"]
+  },
+  "prepare": {
+    "program": ["TheConduit.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Recompiling and building the game on this PC",
+    "done": ["{install}/build/release/conduit.exe", "{install}/build/release/wrc_release_stamp.txt"],
+    "keeps_copy": true
+  },
+  "saves": ["{data}/user/nand/title/00010000/52434a50"],
+  "folders": {
+    "game": [{ "path": "{install}/gamedata/extracted" }],
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Logs Folder", "help": "The game's log of the last five runs.", "open": "logs" }
+  ],
+  "exit_codes": {
+    "3": "The game isn't built on this PC yet. Press Set Up on its page."
+  },
+  "groups": [{ "id": "Advanced", "advanced": true }],
+  "settings": [
+    {
+      "id": "window", "label": "Window Mode", "group": "Display", "in": "args",
+      "help": "F11 or Alt+Enter switches while you play.",
+      "choices": [
+        { "label": "Fullscreen", "args": [] },
+        { "label": "Window", "args": ["--set=WRC_FULLSCREEN=0"] }
+      ]
+    },
+    {
+      "id": "resolution", "label": "Resolution", "group": "Display", "in": "args",
+      "help": "What the game draws at. Native is the Wii's own 640x448; Fit to Display follows your monitor.",
+      "choices": [
+        { "label": "Fit to Display", "args": [] },
+        { "label": "Native", "args": ["--set=WRC_RES_SCALE=1"] },
+        { "label": "720p", "args": ["--set=WRC_RES_SCALE=720p"] },
+        { "label": "1080p", "args": ["--set=WRC_RES_SCALE=1080p"] },
+        { "label": "1440p", "args": ["--set=WRC_RES_SCALE=1440p"] },
+        { "label": "4K", "args": ["--set=WRC_RES_SCALE=4k"] }
+      ]
+    },
+    {
+      "id": "fps", "label": "Frame Rate", "group": "Display", "in": "args",
+      "help": "60 uses the game's own 60 fps mode, so game speed, physics and movies stay right. 30 is the Wii's.",
+      "choices": [
+        { "label": "60 fps", "args": [] },
+        { "label": "30 fps", "args": ["--set=WRC_FPS=30"] }
+      ]
+    },
+    {
+      "id": "rt_ao", "label": "Ray-Traced Ambient Occlusion", "group": "Ray Tracing", "in": "args",
+      "help": "Soft shading where surfaces meet. Needs a graphics card with ray tracing. F6 switches it while you play.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_RT_AO=0"] }
+      ]
+    },
+    {
+      "id": "rt_gi", "label": "Ray-Traced Bounce Light", "group": "Ray Tracing", "in": "args",
+      "help": "A little colour from nearby surfaces in the shading, with ambient occlusion on. F7 switches it.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_RT_GI=0"] }
+      ]
+    },
+    {
+      "id": "rt_shadows", "label": "Ray-Traced Shadows", "group": "Ray Tracing", "in": "args",
+      "help": "Shadows of the game's own lamps and beacons. F8 switches them.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_RT_SHADOWS=0"] }
+      ]
+    },
+    {
+      "id": "rt_refl", "label": "Ray-Traced Reflections", "group": "Ray Tracing", "in": "args",
+      "help": "Reflections on polished floors, metal and marble. Costs more than the others. F9 switches them.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_RT_REFL=1"] }
+      ]
+    },
+    {
+      "id": "bodies", "label": "Fallen Enemies Stay", "group": "Gameplay", "in": "args",
+      "help": "On the Wii, defeated enemies dissolve after a few seconds.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off (like the Wii)", "args": ["--set=WRC_KEEP_BODIES=0"] }
+      ]
+    },
+    {
+      "id": "aim", "label": "Mouse Aim", "group": "Controls", "in": "args",
+      "help": "Direct: the crosshair stays in the centre and the mouse turns the view. Pointer: the Wii Remote's way.",
+      "choices": [
+        { "label": "Direct", "args": [] },
+        { "label": "Pointer", "args": ["--set=WRC_DIRECT_AIM=0"] }
+      ]
+    },
+    {
+      "id": "sens", "label": "Mouse Sensitivity", "group": "Controls", "in": "args",
+      "slider": { "key": "mouse_sensitivity", "min": 0.25, "max": 4, "step": 0.05, "format": "%.2f" },
+      "args": ["--set=WRC_MOUSE_SENS={value}"],
+      "defaults": { "mouse_sensitivity": "1.00" }
+    },
+    {
+      "id": "defer", "label": "Frames in Flight", "group": "Advanced", "in": "args",
+      "help": "The game builds the next frame while the graphics card finishes the last one. Off is the Wii's timing.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_FRAME_DEFER=0"] }
+      ]
+    },
+    {
+      "id": "present", "label": "Show Frames When Made", "group": "Advanced", "in": "args",
+      "help": "Each frame is shown as soon as it's drawn instead of at the Wii's 60 Hz screen refresh.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_PRESENT_AT_COPY=0"] }
+      ]
+    },
+    {
+      "id": "console", "label": "Wii Mode", "group": "Advanced", "in": "args",
+      "help": "Turns every PC addition off at once: 30 fps, native resolution, a window, no ray tracing.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_PC_DEFAULTS=0"] }
+      ]
+    }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
+    "minimum": {
+      "os": "Windows 10/11 x64",
+      "cpu": "A CPU that supports AVX2 and FMA",
+      "cpu_features": ["avx2"],
+      "gpu": "A Vulkan 1.3 GPU"
+    },
+    "notes": "Ray-traced effects need a GPU with Vulkan ray queries (VK_KHR_ray_query). The game is built on your PC: Visual Studio 2022 or newer with the C++ workload and its clang-cl / CMake / Ninja components, the Vulkan SDK 1.3 or newer, and Python 3.12. Windows only: the setup step does not run through Proton."
+  }
+}
