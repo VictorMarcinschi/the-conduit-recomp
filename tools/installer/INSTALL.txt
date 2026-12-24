@@ -46,8 +46,8 @@ INSTALLING
    (add -InPlace to read the files where they are). If anything stops it, it says what to do; run it again
    and it continues where it stopped.
 
-   The PC additions are on by default: 60 fps, resolution fit to your display, fullscreen, ray-traced
-   ambient occlusion, bounce light and shadows; dead enemies also stay.
+   The PC additions are on by default: 60 fps, resolution fit to your display, fullscreen;
+   dead enemies also stay. Ray tracing (ambient occlusion, bounce light, shadows) is there too, off by default.
 
 
 PLAYING
@@ -72,12 +72,14 @@ Window keys:
     F11, Alt+Enter     window / fullscreen
     F1                 show or hide the mouse pointer
     F6 / F7 / F8       ray-traced ambient occlusion / bounce light / shadows on or off
+                       (when the game was started with them, see below)
 
-PC additions: the game starts with 60 fps, a resolution fit to your display, fullscreen and the ray-traced
-extras on. Each can be turned off on RecompLauncher's settings page, or by a line in play.cmd (README.md lists the WRC_* switches):
-    set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_RT_AO=0   set WRC_RT_GI=0
-    set WRC_RT_SHADOWS=0   set WRC_KEEP_BODIES=0   or all at once:  set WRC_PC_DEFAULTS=0
-(setup.cmd -PcOff fps,res,fullscreen,ao,gi,shadows,bodies,frames,present writes such lines for you).
+PC additions: the game starts with 60 fps, a resolution fit to your display, fullscreen.
+Ray tracing is off by default. Each can be changed on RecompLauncher's settings page, or by a line in play.cmd (README.md lists the WRC_* switches):
+    set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_KEEP_BODIES=0
+    or all at once:  set WRC_PC_DEFAULTS=0
+    ray tracing on:  set WRC_RT_AO=1   set WRC_RT_GI=1 (needs WRC_RT_AO=1)   set WRC_RT_SHADOWS=1
+(setup.cmd -PcOff fps,res,fullscreen,bodies,frames,present and -PcOn ao,gi,shadows write such lines for you).
 
 Online play (Nintendo WFC), Wii Speak and WiiConnect24 are not available.
 

@@ -54,12 +54,12 @@ its `meta\icon.bin` is IMD5 + LZ77 (type 0x10) data holding another U8 archive w
 `gamedata\conduit.ico` (never packaged: make_package refuses `.ico` / `.png`). Without the banner the shortcuts use
 `conduit.exe`'s own icon.
 
-**PC additions:** since c1cec4d windowed runs default to 60 fps, `WRC_RES_SCALE=auto`, fullscreen and the
-ray-traced AO / bounce light / shadows, and since 2026-11-14 kept dead enemies, frames in flight and frames shown when
-made (launcher/main.cpp `apply_pc_defaults`). The setup does not change those
-defaults: with everything ticked the shortcuts start `conduit.exe --gamedata <game> --user <user>` directly.
-`-PcOff fps,res,fullscreen,ao,gi,shadows,bodies,frames,present|all` and `-ResScale 720p|1080p|1440p|4k` write `set` lines into
-`play.cmd` (`WRC_FPS=30`, `WRC_RES_SCALE=1`, `WRC_FULLSCREEN=0`, `WRC_RT_*=0`, `WRC_KEEP_BODIES=0`, `WRC_FRAME_DEFER=0`, `WRC_PRESENT_AT_COPY=0`, or `WRC_PC_DEFAULTS=0`), and the
+**PC additions:** since c1cec4d windowed runs default to 60 fps, `WRC_RES_SCALE=auto` and fullscreen, and since 2026-11-14 kept dead enemies, frames in flight and frames shown when
+made (launcher/main.cpp `apply_pc_defaults`). The ray-traced AO / bounce light / shadows were defaults
+too until 2026-12-24; now they are opt-in (`-PcOn ao,gi,shadows`). The setup does not change those
+defaults: with the boxes left as they are the shortcuts start `conduit.exe --gamedata <game> --user <user>` directly.
+`-PcOff fps,res,fullscreen,bodies,frames,present|all`, `-PcOn ao,gi,shadows` and `-ResScale 720p|1080p|1440p|4k` write `set` lines into
+`play.cmd` (`WRC_FPS=30`, `WRC_RES_SCALE=1`, `WRC_FULLSCREEN=0`, `WRC_RT_*=1`, `WRC_KEEP_BODIES=0`, `WRC_FRAME_DEFER=0`, `WRC_PRESENT_AT_COPY=0`, or `WRC_PC_DEFAULTS=0`), and the
 shortcuts then start `cmd.exe /c "<folder>\play.cmd"` minimised (the launcher takes these only as environment
 variables).
 
@@ -75,7 +75,7 @@ Visual Studio is itself one of the prerequisites on the user's PC. It finds its 
 | Welcome | what happens, how long, nothing from the disc in the package, the package version |
 | Prerequisites | live checks: Windows 10/11 64-bit, AVX2 + FMA, memory, free disk space, a **Vulkan 1.3 device** (vulkan-1.dll loaded dynamically, no SDK headers: `vkCreateInstance`, `vkEnumeratePhysicalDevices`, apiVersion; CPU devices skipped), **ray queries** (`VK_KHR_ray_query` + `VK_KHR_acceleration_structure`; information only), Visual Studio + C++ workload, clang-cl, CMake + Ninja, the Windows SDK, the **Vulkan SDK** (required), **Python 3.12+** (PEP 514 registry; information only: the setup verifies the files itself, only `tools\disc\verify_extract.py` and the tests use Python), PowerShell 5.1. **Re-check**, **Add the Visual Studio parts...** (VS Installer `modify --add ...NativeDesktop --includeRecommended --add ...VC.Llvm.Clang --add ...VC.CMake.Project` after a confirmation), **Get the Vulkan SDK...** (LunarG's page after a confirmation). Next is blocked while a required item fails |
 | Game files | the files already in `gamedata\extracted`, a folder **copied** in, or a folder **used in place**; validated as you type: `sys\main.dol` found, the game ID in `sys\boot.bin`, main.dol's size and **SHA-1** (BCrypt, memoised per file and time). How to extract with Dolphin / DolphinTool is on the page |
-| Options | user folder, parallel compiles, the **PC additions** (60 fps, resolution: fit my display / 720p / 1080p / 1440p / 4K class / the Wii's own, fullscreen, RT AO, bounce light, shadows; all ticked = the game's defaults; the RT boxes are disabled without ray queries) |
+| Options | user folder, parallel compiles, the **PC additions** (60 fps, resolution: fit my display / 720p / 1080p / 1440p / 4K class / the Wii's own, fullscreen, RT AO, bounce light, shadows; 60 fps and fullscreen ticked, RT unticked = the game's defaults; the RT boxes are disabled without ray queries) |
 | Summary | every choice, the steps with their times, the disk space; Next reads **Install** |
 | Progress | step list (✔ / ▶ / ✖ / ○), the current step, a bar (bytes in step 3, Ninja's `[n/N]` in steps 2 / 5), elapsed / time left, the taskbar button's progress, the terminal view (markers hidden). Only Cancel |
 | Ready | desktop and Start-menu shortcuts (+ "Uninstall The Conduit" next to the Start-menu one), the **Settings > Apps** entry, "Start the game now", links to the log, the folder and INSTALL.txt |
@@ -184,7 +184,7 @@ so the next run continues (every step skips what it finds done). No self-update 
 - `--preview <dir> [--preview-dpi 96]`: all 12 install pages with sample data as PNG; `--uninstall --preview <dir>`:
   the 9 uninstall pages.
 - `--auto [--offscreen] [--snap <dir>] [--extracted | --game-folder <dir> [--in-place]] [--user <dir>] [--jobs n]
-  [--pc-off <list>] [--shortcut-dir <dir>] [--register] [--start-game] [--cancel-after <s>] [--engine-args "..."]`:
+  [--pc-off <list>] [--pc-on <list>] [--shortcut-dir <dir>] [--register] [--start-game] [--cancel-after <s>] [--engine-args "..."]`:
   presses Next on every page and Finish on Ready; exit 0 ready, 1 stopped, 4 a page refused, 5 a shortcut failed.
   `--register` writes the Settings > Apps entry (off by default with `--auto`).
 - `--uninstall --auto [--keep saves,game|none] [--offscreen] [--snap <dir>] [--result-file <file>]`: the same for the

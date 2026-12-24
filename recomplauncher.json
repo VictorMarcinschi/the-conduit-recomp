@@ -67,24 +67,24 @@
       "id": "rt_ao", "label": "Ray-Traced Ambient Occlusion", "group": "Ray Tracing", "in": "args",
       "help": "Soft shading where surfaces meet. Needs a graphics card with ray tracing. F6 switches it while you play.",
       "choices": [
-        { "label": "On", "args": [] },
-        { "label": "Off", "args": ["--set=WRC_RT_AO=0"] }
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_RT_AO=1"] }
       ]
     },
     {
       "id": "rt_gi", "label": "Ray-Traced Bounce Light", "group": "Ray Tracing", "in": "args",
       "help": "A little colour from nearby surfaces in the shading, with ambient occlusion on. F7 switches it.",
       "choices": [
-        { "label": "On", "args": [] },
-        { "label": "Off", "args": ["--set=WRC_RT_GI=0"] }
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_RT_GI=1"] }
       ]
     },
     {
       "id": "rt_shadows", "label": "Ray-Traced Shadows", "group": "Ray Tracing", "in": "args",
       "help": "Shadows of the game's own lamps and beacons. F8 switches them.",
       "choices": [
-        { "label": "On", "args": [] },
-        { "label": "Off", "args": ["--set=WRC_RT_SHADOWS=0"] }
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_RT_SHADOWS=1"] }
       ]
     },
     {

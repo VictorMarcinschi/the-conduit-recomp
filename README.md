@@ -47,8 +47,8 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   game reads back on the CPU stay at native size so gameplay logic is unchanged.
 - **Window and fullscreen:** resizable window, borderless fullscreen with F11 / Alt+Enter
   (`WRC_FULLSCREEN=1`), Vulkan swapchain presentation.
-- **Optional ray tracing** on top of the original look (on by default in windowed runs, each with a hotkey to
-  compare live):
+- **Optional ray tracing** on top of the original look (off by default, each with a hotkey to compare live
+  once the game was started with it):
   - ambient occlusion (`WRC_RT_AO=1`, **F6**),
   - one-bounce indirect light that picks up the colour of nearby surfaces (`WRC_RT_GI=1`, **F7**),
   - shadows of the game's own local point / spot lights, such as rotating alarm beacons
@@ -181,24 +181,24 @@ It reads the game from `gamedata\extracted` (`--gamedata DIR` for another place)
 Windows cursor again.
 
 In a window the PC additions are on by default: 60 fps, internal resolution matching the monitor,
-borderless fullscreen, all ray-traced effects, dead enemies that stay, and frames that go to the screen
+borderless fullscreen, dead enemies that stay, and frames that go to the screen
 as soon as they are made. Headless runs keep the console behaviour. Each
-feature is an environment variable that turns it off or changes it; `WRC_PC_DEFAULTS=0` gives the
-console behaviour back. For example, 1440p and no ray tracing (PowerShell):
+feature is an environment variable that turns it off or changes it (ray tracing: turns it on); `WRC_PC_DEFAULTS=0` gives the
+console behaviour back. For example, 1440p with ray tracing (PowerShell):
 
 ```powershell
-$env:WRC_RES_SCALE='1440p'; $env:WRC_RT_AO='0'; $env:WRC_RT_GI='0'; $env:WRC_RT_SHADOWS='0'
+$env:WRC_RES_SCALE='1440p'; $env:WRC_RT_AO='1'; $env:WRC_RT_GI='1'; $env:WRC_RT_SHADOWS='1'
 build\release\conduit.exe
 ```
 
 | Variable | Effect |
 |---|---|
-| `WRC_PC_DEFAULTS=0` | Console defaults (30 fps, native resolution, window, no ray tracing) |
+| `WRC_PC_DEFAULTS=0` | Console defaults (30 fps, native resolution, window) |
 | `WRC_FPS=30\|60` | The engine's 30 or 60 fps mode |
 | `WRC_RES_SCALE=auto\|n\|720p\|1080p\|1440p\|4k` | Internal resolution (`auto` follows the monitor; factor 1-8) |
 | `WRC_FULLSCREEN=0\|1` | Start windowed or in borderless fullscreen (F11 / Alt+Enter toggles) |
 | `WRC_PRESENT=gdi\|vulkan` | Presentation path (Vulkan swapchain by default when scaled) |
-| `WRC_RT_AO`, `WRC_RT_GI`, `WRC_RT_SHADOWS` `=0\|1` | Ray-traced AO / bounce light / local-light shadows (F6 / F7 / F8) |
+| `WRC_RT_AO`, `WRC_RT_GI`, `WRC_RT_SHADOWS` `=0\|1` | Ray-traced AO / bounce light / local-light shadows, off by default (F6 / F7 / F8 toggle them in a run started with them; bounce light needs AO) |
 | `WRC_RT_REFL=1` | Ray-traced reflections (experimental, off by default; F9 toggles, F5 shows what reflects). `WRC_MATERIALS=<file>` overrides materials per texture hash |
 | `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |

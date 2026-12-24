@@ -10,11 +10,12 @@ extract the game's DATA partition yourself (Dolphin / DolphinTool, see INSTALL.t
 
 Options: -UserDir userdata  -Jobs <n> (parallel compiles; default from the memory)  -NoShortcut
   -NonInteractive (fail instead of asking)  -SkipBuild (reuse an existing build)
-  -PcOff <list>  PC additions to turn off in the shortcut (play.cmd): fps,res,fullscreen,ao,gi,shadows,bodies,
+  -PcOff <list>  PC additions to turn off in the shortcut (play.cmd): fps,res,fullscreen,bodies,
                  frames,present or all.
                  Default: none, so the game's own PC defaults apply (60 fps, resolution fit to the display,
-                 fullscreen, ray-traced AO / bounce light / shadows, dead enemies stay, frames in flight, frames
-                 shown when made: launcher/main.cpp apply_pc_defaults).
+                 fullscreen, dead enemies stay, frames in flight, frames shown when made: launcher/main.cpp
+                 apply_pc_defaults).
+  -PcOn <list>   ray-traced extras to turn on in the shortcut: ao,gi,shadows (gi needs ao). Default: none.
   -ResScale <auto|720p|1080p|1440p|4k|1..8>  a fixed internal resolution instead of auto (play.cmd)
 Every step is idempotent: run it again after fixing whatever it stopped at; finished steps are skipped.
 
@@ -35,7 +36,7 @@ param(
     [string]$GameFolder = '', [switch]$InPlace,
     [string]$UserDir = 'userdata', [int]$Jobs = 0,
     [switch]$NoShortcut, [switch]$NonInteractive, [switch]$SkipBuild,
-    [string]$PcOff = '', [string]$ResScale = 'auto',
+    [string]$PcOff = '', [string]$PcOn = '', [string]$ResScale = 'auto',
     [switch]$Wizard, [switch]$Launcher
 )
 $ErrorActionPreference = 'Stop'
@@ -575,7 +576,7 @@ New-Item -ItemType Directory -Force $User | Out-Null
 Record 'items' 'user' (Rel $User)
 Say "saves and settings: $User (the game's NAND: $User\nand\title\00010000\52434a50)"
 $runArgs = "--gamedata `"$game`" --user `"$User`""
-# the PC additions the user turned off (default: none, so the game's own PC defaults apply)
+# the PC additions the user turned off, the ray-traced extras turned on (default: none, so the game's own PC defaults apply)
 $off = @{}
 foreach ($k in ($PcOff -split '[,; ]+' | Where-Object { $_ })) { $off[$k.ToLowerInvariant()] = $true }
 $envLines = @()
@@ -585,12 +586,15 @@ else {
     foreach ($k in $map.Keys) { if ($off.ContainsKey($k)) { $envLines += "set $($map[$k])" } }
     if (-not $off.ContainsKey('res') -and $ResScale -and $ResScale -ne 'auto') { $envLines += "set WRC_RES_SCALE=$ResScale" }
 }
+$onMap = [ordered]@{ ao = 'WRC_RT_AO=1'; gi = 'WRC_RT_GI=1'; shadows = 'WRC_RT_SHADOWS=1' }
+$on = @($PcOn -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() })
+foreach ($k in $onMap.Keys) { if ($on -contains $k) { $envLines += "set $($onMap[$k])" } }
 $play = Join-Path $Repo 'play.cmd'
-@('@echo off', 'rem Starts The Conduit (written by the setup). The lines below turn PC additions off; without them the',
-  'rem game uses its PC defaults: 60 fps, resolution fit to the display, fullscreen, ray-traced AO / bounce light / shadows, dead enemies stay, frames in flight, frames shown when made.', 'setlocal') +
+@('@echo off', 'rem Starts The Conduit (written by the setup). The lines below change PC additions; without them the',
+  'rem game uses its PC defaults: 60 fps, resolution fit to the display, fullscreen, dead enemies stay, frames in flight, frames shown when made. Ray tracing is off (WRC_RT_AO=1, WRC_RT_GI=1, WRC_RT_SHADOWS=1 turn it on).', 'setlocal') +
   $envLines + @("start `"`" `"$Exe`" $runArgs") | Set-Content -Path $play -Encoding ASCII
 Record 'items' 'play' 'play.cmd'
-Say "play.cmd: $play$(if ($envLines) { " (turns off: $(($envLines | ForEach-Object { $_.Substring(4) }) -join ', '))" } else { ' (the PC defaults)' })"
+Say "play.cmd: $play$(if ($envLines) { " (sets: $(($envLines | ForEach-Object { $_.Substring(4) }) -join ', '))" } else { ' (the PC defaults)' })"
 # the shortcut's icon: the emblem of your disc's banner (files\opening.bnr), kept in gamedata\ with your files
 $icon = Join-Path $Gamedata 'conduit.ico'
 $bnr = Join-Path $game 'files\opening.bnr'
@@ -633,7 +637,7 @@ Write-Host 'Setup complete. The Conduit is ready.' -ForegroundColor Green
 if ($Launcher) { Say 'Start it from RecompLauncher (or TheConduit.exe / play.cmd in this folder).' }
 else { Say 'Start it with the "The Conduit" shortcut (or play.cmd in this folder).' }
 Say '  - Keyboard and mouse (WASD, mouse aim) or an Xbox controller; INSTALL.txt lists the keys.'
-Say '  - F11 or Alt+Enter: window / fullscreen.   F1: show the mouse pointer.   F6 / F7 / F8: ray-traced extras on / off.'
+Say '  - F11 or Alt+Enter: window / fullscreen.   F1: show the mouse pointer.   F6 / F7 / F8: ray-traced extras on / off (when the game was started with them).'
 Say "Your saves are in $User; your game files in $game. Never share these folders."
 Set-Content -LiteralPath $ReleaseStamp -Value (Release-Stamp) -Encoding UTF8
 Mark 'DONE'

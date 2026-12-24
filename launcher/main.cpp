@@ -115,10 +115,11 @@ void start_watchdog(double seconds) {
 
 // PC defaults for windowed runs (2026-11-12, decided after seeing
 // each live). Only unset variables are filled, so every switch still turns its feature off
-// (WRC_FPS=30, WRC_RES_SCALE=1, WRC_FULLSCREEN=0, WRC_RT_AO / _GI / _SHADOWS=0, WRC_KEEP_BODIES=0;
+// (WRC_FPS=30, WRC_RES_SCALE=1, WRC_FULLSCREEN=0, WRC_KEEP_BODIES=0;
 // kept bodies added 2026-11-14 after live run livebodies3; frames in flight and presenting each
 // copy when it is made, WRC_FRAME_DEFER=0 / WRC_PRESENT_AT_COPY=0, added 2026-11-14 after live runs
-// visdefer1 / visatcopy1, docs/PERFORMANCE.md);
+// visdefer1 / visatcopy1, docs/PERFORMANCE.md). Ray tracing (WRC_RT_AO / _GI / _SHADOWS / _REFL=1) is
+// opt-in: a default from 2026-11-12 to 2026-12-24.
 // WRC_PC_DEFAULTS=0 skips them all (console behaviour). Headless runs keep the console defaults
 // so automated checks and measurements stay comparable with earlier runs.
 void apply_pc_defaults(bool headless) {
@@ -126,7 +127,6 @@ void apply_pc_defaults(bool headless) {
   if (headless || (d && *d == '0')) return;
   static const char* const kDefaults[][2] = {
       {"WRC_FPS", "60"},       {"WRC_RES_SCALE", "auto"}, {"WRC_FULLSCREEN", "1"},
-      {"WRC_RT_AO", "1"},      {"WRC_RT_GI", "1"},        {"WRC_RT_SHADOWS", "1"},
       {"WRC_KEEP_BODIES", "1"}, {"WRC_FRAME_DEFER", "1"}, {"WRC_PRESENT_AT_COPY", "1"},
   };
   std::string set;

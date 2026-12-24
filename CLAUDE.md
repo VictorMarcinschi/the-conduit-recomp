@@ -323,3 +323,7 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   "Already built" by a release stamp); starting passes `--set=WRC_*` settings and puts saves / logs in
   `RECOMPLAUNCHER_DATA`. Checked in a fresh unpacked release: wrong folder, full setup (exit 0), rerun 0.5 s,
   headless start. Live check in RecompLauncher itself pending (docs/LIVE_TESTS.md).
+- 2026-12-24: **Zoom aim, ray tracing opt-in, vertex loader** (after a player report). Direct aim scales with the
+  view angle (docs/INPUT.md). Ray tracing is no longer a PC default (`WRC_RT_AO/GI/SHADOWS=1`, launcher settings,
+  setup `-PcOn`). Vertex loader 3x faster, pictures identical, but the 04_01 lobby (~50 fps headless at 4K) is limited by
+  the game thread, next to look at (docs/PERFORMANCE.md, last section). Live checks open for all three.

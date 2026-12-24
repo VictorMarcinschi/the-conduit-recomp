@@ -83,8 +83,8 @@ struct Choices {
     Src src = Src::Copy;
     wstring folder, userdir = L"userdata";
     int jobs = 0;
-    // the PC additions (all on = the game's own PC defaults); res: 0 auto, 1 720p, 2 1080p, 3 1440p, 4 4k, 5 the Wii's
-    bool fps60 = true, fullscreen = true, ao = true, gi = true, shadows = true;
+    // the PC additions (60 fps + fullscreen on, ray tracing off = the game's own PC defaults); res: 0 auto, 1 720p, 2 1080p, 3 1440p, 4 4k, 5 the Wii's
+    bool fps60 = true, fullscreen = true, ao = false, gi = false, shadows = false;
     int res = 0;
 };
 
@@ -777,9 +777,9 @@ static void load_choices() {
     c.res = std::clamp(_wtoi(get(L"res", L"0").c_str()), 0, 5);
     c.fps60 = get(L"fps60", L"1") == L"1";
     c.fullscreen = get(L"fullscreen", L"1") == L"1";
-    c.ao = get(L"rt_ao", L"1") == L"1";
-    c.gi = get(L"rt_gi", L"1") == L"1";
-    c.shadows = get(L"rt_shadows", L"1") == L"1";
+    c.ao = get(L"rt_ao", L"0") == L"1";
+    c.gi = get(L"rt_gi", L"0") == L"1";
+    c.shadows = get(L"rt_shadows", L"0") == L"1";
 }
 static void save_choices() {
     if (g.preview) return;
@@ -1371,7 +1371,7 @@ static const wchar_t* kResNames[6] = {L"Fit my display (automatic)", L"720p clas
 static const wchar_t* kResValues[6] = {L"auto", L"720p", L"1080p", L"1440p", L"4k", L"1"};
 static bool pc_defaults() {
     auto& c = g.ch;
-    return c.fps60 && c.fullscreen && c.ao && c.gi && c.shadows && c.res == 0;
+    return c.fps60 && c.fullscreen && !c.ao && !c.gi && !c.shadows && c.res == 0;
 }
 static wstring pc_off_list() {
     auto& c = g.ch;
@@ -1380,6 +1380,12 @@ static wstring pc_off_list() {
     add(c.fps60, L"fps");
     add(c.res != 5, L"res");
     add(c.fullscreen, L"fullscreen");
+    return s;
+}
+static wstring pc_on_list() {  // the ray-traced extras: off unless ticked
+    auto& c = g.ch;
+    wstring s;
+    auto add = [&](bool on, const wchar_t* k) { if (on) s += (s.empty() ? L"" : L",") + wstring(k); };
     add(c.ao, L"ao");
     add(c.gi, L"gi");
     add(c.shadows, L"shadows");
@@ -1399,8 +1405,8 @@ static void options_note(HWND h) {
     set_text(h, IDC_OPT_NOTE,
              pc_defaults() ? L"As ticked, the shortcuts start the game with its own PC defaults. Each one can be "
                              L"changed later with a WRC_* variable in play.cmd (README.md lists them)."
-                           : L"The shortcuts start play.cmd (minimised), which turns the unticked additions off. "
-                             L"F6 / F7 / F8 and F11 still switch them in the game.");
+                           : L"The shortcuts start play.cmd (minimised), which sets these choices. F6 / F7 / F8 "
+                             L"switch the ticked ray-traced extras in the game, F11 fullscreen.");
 }
 static INT_PTR CALLBACK options_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
@@ -1483,7 +1489,7 @@ static wstring summary_text() {
     s += fmt(L"\tall %zu files checked (size and SHA-1)\r\n", g.expFiles);
     s += L"Saves, settings:\t" + full_path(c.userdir) + L"\r\n";
     s += fmt(L"Building:\t%d compiles at a time, in %s\r\n", c.jobs, join(g.root, L"build\\release").c_str());
-    if (pc_defaults()) s += L"PC additions:\tthe game's defaults: 60 fps, resolution fit to the display,\r\n\tfullscreen, ray-traced AO, bounce light and shadows\r\n";
+    if (pc_defaults()) s += L"PC additions:\tthe game's defaults: 60 fps, resolution fit to the display,\r\n\tfullscreen (ray tracing off)\r\n";
     else {
         wstring on, off;
         auto put = [&](bool v, const wchar_t* n) { (v ? on : off) += (v ? (on.empty() ? L"" : L", ") : (off.empty() ? L"" : L", ")) + wstring(n); };
@@ -1566,6 +1572,8 @@ static wstring engine_cmdline() {
     }
     wstring off = pc_off_list();
     if (!off.empty()) cmd += L" -PcOff " + off;
+    wstring on = pc_on_list();
+    if (!on.empty()) cmd += L" -PcOn " + on;
     if (c.res >= 1 && c.res <= 4) cmd += wstring(L" -ResScale ") + kResValues[c.res];
     if (!g.engineExtra.empty()) cmd += L" " + g.engineExtra;
     return cmd;
@@ -2867,8 +2875,8 @@ static void sample_state(const wstring& which) {
                      L"(the \"SDK Installer\" for Windows; the default components are enough), then press Retry.";
     }
     if (which == L"ready") g.result[L"exe"] = join(g.root, L"build\\release\\conduit.exe");
-    if (which == L"pc_off") { g.ch.ao = g.ch.gi = false; g.ch.res = 3; }
-    else { g.ch.ao = g.ch.gi = true; g.ch.res = 0; }
+    if (which == L"pc_off") { g.ch.ao = g.ch.gi = true; g.ch.res = 3; }
+    else { g.ch.ao = g.ch.gi = false; g.ch.res = 0; }
     // uninstall
     if (g.uninstall) {
         un_sample();
@@ -2971,7 +2979,7 @@ static void usage() {
                 L"Tests:\n"
                 L"  --auto                       press Next by itself (answers below)\n"
                 L"  --extracted | --game-folder <dir> [--in-place]\n"
-                L"  --user <dir>  --jobs <n>  --pc-off fps,res,fullscreen,ao,gi,shadows\n"
+                L"  --user <dir>  --jobs <n>  --pc-off fps,res,fullscreen  --pc-on ao,gi,shadows\n"
                 L"  --shortcut-dir <dir>  (shortcuts there instead of the desktop / Start menu)\n"
                 L"  --start-game  --snap <dir>  --offscreen  --root <package folder>\n"
                 L"  --cancel-after <s>  (presses Cancel during the run)\n"
@@ -2998,7 +3006,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wstring root;
     Choices cli;
     bool cliSrc = false, cliPcOff = false, cliInPlace = false;
-    wstring pcOff;
+    wstring pcOff, pcOn;
     int cliRegister = -1;
     for (int i = 1; i < argc; i++) {
         wstring a = argv[i];
@@ -3018,6 +3026,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
         else if (a == L"--user") cli.userdir = next();
         else if (a == L"--jobs") cli.jobs = _wtoi(next().c_str());
         else if (a == L"--pc-off") { pcOff = L"," + next() + L","; cliPcOff = true; }
+        else if (a == L"--pc-on") pcOn = L"," + next() + L",";
         else if (a == L"--shortcut-dir") g.shortcutDir = next();
         else if (a == L"--start-game") g.startGame = true;
         else if (a == L"--engine-args") g.engineExtra = next();
@@ -3060,10 +3069,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
         auto off = [&](const wchar_t* k) { return pcOff.find(L"," + wstring(k) + L",") != wstring::npos; };
         g.ch.fps60 = !off(L"fps");
         g.ch.fullscreen = !off(L"fullscreen");
-        g.ch.ao = !off(L"ao");
-        g.ch.gi = !off(L"gi");
-        g.ch.shadows = !off(L"shadows");
         g.ch.res = off(L"res") ? 5 : 0;
+    }
+    if (cliPcOff || !pcOn.empty()) {
+        auto on = [&](const wchar_t* k) { return pcOn.find(L"," + wstring(k) + L",") != wstring::npos; };
+        g.ch.ao = on(L"ao");
+        g.ch.gi = on(L"gi");
+        g.ch.shadows = on(L"shadows");
     }
     // the Settings > Apps entry: on by default; test runs (--auto) leave this PC's registry alone unless --register
     g.registerApp = cliRegister >= 0 ? cliRegister == 1 : !g.autoMode;

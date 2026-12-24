@@ -92,8 +92,8 @@ what to test, where, which switch, what result means what, status.
   Status: open (automated dry run passed, see docs/PACKAGING.md "Verification").
 
 - **PC defaults** (2026-11-12). `tools\boot_visible.ps1` with no `WRC_*` variables set now
-  starts fullscreen at the monitor's resolution, 60 fps, with the ray-traced AO / bounce light /
-  shadows on (log line `PC defaults (WRC_PC_DEFAULTS=0 off): ...`). Check it looks like the
+  starts fullscreen at the monitor's resolution, 60 fps; ray tracing
+  is off since 2026-12-24 (log line `PC defaults (WRC_PC_DEFAULTS=0 off): ...`). Check it looks like the
   earlier 4K / 60 runs; `WRC_PC_DEFAULTS=0` gives the console behaviour back. Status: open.
 
 - **Ray-traced ambient occlusion** (2026-11-12, opt-in). `$env:WRC_RT_AO='1'` (plus the usual
