@@ -11,6 +11,8 @@ WHAT YOU NEED
 -------------
 
 1. Your own The Conduit disc, European (PAL) version RCJP8P, dumped from your own Wii (for example with CleanRip).
+   The USA version RCJE8P is accepted too if its program is the same as the European one (the setup checks it);
+   this has not been tried with a real USA disc yet.
    Expected image: 4,699,979,776 bytes, SHA-1 4243b17e94438fb45eb3a940ee5b5b444cc96c8d.
 
 2. The game's DATA partition, extracted from that image (once, with Dolphin; this package never decrypts):
@@ -104,6 +106,7 @@ TROUBLESHOOTING
 ---------------
 
 - "the Vulkan SDK was not found": install it (see WHAT YOU NEED), then set up again (Set Up / setup.cmd).
-- "... do not match the PAL disc": extract the DATA partition again; only the unmodified European disc works.
+- "... do not match the disc": extract the DATA partition again; only an unmodified disc works.
+- "this USA disc (RCJE8P) has other program code": please report the line, with its SHA-1, to the project.
 - The build runs out of memory: close other programs, or setup.cmd -Jobs 2.
 - The setup log is in gamedata\setup_<date>.log; the game's own log (with RecompLauncher) in recompdata\logs.

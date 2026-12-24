@@ -30,7 +30,8 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
    Without the SDK CMake would build the game *without* its renderer (`find_package(Vulkan)` is QUIET), so the
    engine stops here instead, and checks `build\release\shaders\gx_uber_vert.h` after step 5 as well.
 3. **Game files:** the folder that holds `sys\main.dol` (the folder given, `DATA\` below it, or any one folder
-   below it), `sys\boot.bin` must start with `RCJP8P`. `-GameFolder` copies `sys\` and `files\` into
+   below it), `sys\boot.bin` must start with `RCJP8P`, or `RCJE8P` with the same main.dol
+   (then the other files are checked by the disc's own file table, names and sizes: docs/USA_RCJE8P.md). `-GameFolder` copies `sys\` and `files\` into
    `gamedata\extracted\DATA` (only the 357 listed files, resumable: files of the right size are skipped; not the
    partition's ticket / TMD / certs); `-GameFolder -InPlace` reads them where they are; no argument uses
    `gamedata\extracted`. Then every file's size and SHA-1 against `extract_sha1.txt` (main.dol's SHA-1

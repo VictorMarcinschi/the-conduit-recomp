@@ -323,3 +323,8 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   "Already built" by a release stamp); starting passes `--set=WRC_*` settings and puts saves / logs in
   `RECOMPLAUNCHER_DATA`. Checked in a fresh unpacked release: wrong folder, full setup (exit 0), rerun 0.5 s,
   headless start. Live check in RecompLauncher itself pending (docs/LIVE_TESTS.md).
+- 2026-12-24: **USA version (RCJE8P) accepted, experimental** (docs/USA_RCJE8P.md). No USA disc here. Public cheat
+  codes (same hook addresses in both regions), dates and `CDGame.txt` suggest the USA main.dol is the same file; setup
+  and wizard require its SHA-1 to be ours and stop otherwise. Runtime takes title ID, TV format, SYSCONF and
+  setting.txt from the disc's game ID. Checked with a simulated USA disc only (setup, headless boot, region
+  switch in one user folder); a real disc is pending (docs/LIVE_TESTS.md).

@@ -105,7 +105,7 @@ static const wchar_t* kStepDesc[8] = {
     L"Windows, the processor, memory, disk space and the graphics card. A few seconds.",
     L"Checks Visual Studio and the Vulkan SDK, then builds the recompiler. A few minutes the first time.",
     L"Copies your extracted game files if you chose that, then checks every one of them (size and SHA-1) against "
-    L"the PAL disc. About a minute.",
+    L"your disc's version. About a minute.",
     L"Translates the game's Wii code (main.dol, PowerPC) into C++. Seconds.",
     L"Compiles the game. This is the long one: " T_TIME_BUILD L", depending on the processor. The PC stays usable, "
     L"but slower.",
@@ -961,7 +961,7 @@ static INT_PTR CALLBACK welcome_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_INITDIALOG:
             set_text(h, IDC_WELCOME_TEXT,
                      L"This wizard builds " T_NAME L" for Windows on this PC from your own copy of the game: the "
-                     L"Wii disc, European (PAL) version " T_ID L".\n\n"
+                     L"Wii disc, European (PAL) version " T_ID L" or USA version RCJE8P (new, untested).\n\n"
                      L"This package contains no part of the game - no game files, no keys and nothing made from them. "
                      L"It never decrypts anything: you extract the game's DATA partition yourself, with Dolphin or "
                      L"DolphinTool. Everything else is made here, and nothing is downloaded or uploaded.\n\n"
@@ -1221,6 +1221,7 @@ static string dol_sha1(const wstring& p) {
     return m.sha;
 }
 // checks a game folder: sys\main.dol (one level down is fine), the game ID in sys\boot.bin, main.dol's size and SHA-1
+// (the USA disc must have the same main.dol: every address of the project belongs to that code)
 static wstring check_game(const wstring& dir, wstring& root) {
     root = game_root(dir);
     if (root.empty()) {
@@ -1231,10 +1232,17 @@ static wstring check_game(const wstring& dir, wstring& root) {
     }
     string boot = read_file(join(root, L"sys\\boot.bin"), 6);
     if (boot.size() < 6) return L"sys\\boot.bin is missing in " + root + L": extract the whole DATA partition again.";
-    if (boot != "RCJP8P")
-        return L"These game files are game " + widen(boot) + L", not The Conduit PAL (" T_ID L"). Only the European disc "
-               L"is supported (other versions have different code).";
+    if (boot != "RCJP8P" && boot != "RCJE8P")
+        return L"These game files are game " + widen(boot) + L", not The Conduit PAL (" T_ID L") or USA (RCJE8P). "
+               L"Other versions are not supported.";
     wstring dol = join(root, L"sys\\main.dol");
+    if (boot == "RCJE8P" && !g.dolSha.empty()) {
+        string usa = dol_sha1(dol);
+        if (usa != g.dolSha)
+            return L"This USA disc (RCJE8P) has other program code than the European one (sys\\main.dol SHA-1 " +
+                   widen(usa) + L"), so it cannot be used yet. Please report this to the project.";
+        return {};
+    }
     if (g.dolSize && file_size(dol) != g.dolSize)
         return fmt(L"sys\\main.dol has %s bytes, the PAL disc's has %s: extract the DATA partition of your disc again "
                    L"(a modified game cannot be used).",
@@ -1245,6 +1253,8 @@ static wstring check_game(const wstring& dir, wstring& root) {
                L"...): extract the DATA partition of your disc again.";
     return {};
 }
+// the game ID of a checked folder (sys\boot.bin)
+static wstring disc_id(const wstring& root) { return widen(read_file(join(root, L"sys\\boot.bin"), 6)); }
 // returns an error ("" = fine); info gets a description of what was found
 static wstring game_validate(wstring& info) {
     auto& c = g.ch;
@@ -1255,8 +1265,8 @@ static wstring game_validate(wstring& info) {
             return L"There are no game files in " + extracted_dir() + L" yet. Choose your extracted files below.";
         err = check_game(extracted_dir(), root);
         if (!err.empty()) return err;
-        info = L"\u2714  " T_NAME L" (" T_ID L") in " + root + L": main.dol verified (SHA-1). The setup checks the other " +
-               std::to_wstring(g.expFiles ? g.expFiles - 1 : 0) + L" files too.";
+        info = L"\u2714  " T_NAME L" (" + disc_id(root) + L") in " + root + L": main.dol verified (SHA-1). The setup checks the "
+               L"other files too.";
         return {};
     }
     if (c.folder.empty()) return L"Choose the folder of your extracted game files (it holds sys and files).";
@@ -1264,10 +1274,10 @@ static wstring game_validate(wstring& info) {
     err = check_game(c.folder, root);
     if (!err.empty()) return err;
     if (c.src == Src::Copy)
-        info = L"\u2714  " T_NAME L" (" T_ID L") in " + root + L": main.dol verified. The setup copies the files to " +
+        info = L"\u2714  " T_NAME L" (" + disc_id(root) + L") in " + root + L": main.dol verified. The setup copies the files to " +
                join(extracted_dir(), L"DATA") + L" (2.5 GB) and checks every one.";
     else
-        info = L"\u2714  " T_NAME L" (" T_ID L") in " + root + L": main.dol verified. The game reads them there (the "
+        info = L"\u2714  " T_NAME L" (" + disc_id(root) + L") in " + root + L": main.dol verified. The game reads them there (the "
                L"folder must stay); the setup checks every file.";
     return {};
 }
@@ -1283,8 +1293,8 @@ static INT_PTR CALLBACK game_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
         case WM_INITDIALOG: {
             set_text(h, IDC_GAME_INTRO,
-                     L"Your copy of the game: the DATA partition of your own " T_NAME L" disc (Wii, PAL, " T_ID
-                     L"), extracted. Every file is checked against the PAL disc; other versions do not work.");
+                     L"Your copy of the game: the DATA partition of your own " T_NAME L" disc (Wii, PAL " T_ID
+                     L" or USA RCJE8P), extracted. Every file is checked; other versions do not work.");
             set_text(h, IDC_GAME_HOWTO,
                      L"How to extract (once; this package never decrypts):\n"
                      L"    Dolphin: right-click the game > Properties > Filesystem, right-click \"Data Partition\" > "
@@ -1480,7 +1490,7 @@ static wstring summary_text() {
         case Src::InPlace: game = L"read where they are: " + from; break;
     }
     s += L"Game files:\t" + game + L"\r\n";
-    s += fmt(L"\tall %zu files checked (size and SHA-1)\r\n", g.expFiles);
+    s += wstring(L"\tall files checked\r\n");
     s += L"Saves, settings:\t" + full_path(c.userdir) + L"\r\n";
     s += fmt(L"Building:\t%d compiles at a time, in %s\r\n", c.jobs, join(g.root, L"build\\release").c_str());
     if (pc_defaults()) s += L"PC additions:\tthe game's defaults: 60 fps, resolution fit to the display,\r\n\tfullscreen, ray-traced AO, bounce light and shadows\r\n";

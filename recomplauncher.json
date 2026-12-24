@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your extracted DATA partition of The Conduit (Wii, Europe / PAL, RCJP8P): the folder with sys and files.",
+      "label": "Your extracted DATA partition of The Conduit (Wii; Europe / PAL RCJP8P, or USA RCJE8P): the folder with sys and files.",
       "help": "Extract it from your own disc image with Dolphin (Properties > Filesystem > Data Partition > Extract Entire Partition) or DolphinTool. The setup checks every file and keeps a copy in the game's folder.",
       "formats": [{ "type": "folder" }],
       "check": { "file": "sys/main.dol" }
@@ -22,7 +22,7 @@
     "done": ["{install}/build/release/conduit.exe", "{install}/build/release/wrc_release_stamp.txt"],
     "keeps_copy": true
   },
-  "saves": ["{data}/user/nand/title/00010000/52434a50"],
+  "saves": ["{data}/user/nand/title/00010000/52434a50", "{data}/user/nand/title/00010000/52434a45"],
   "folders": {
     "game": [{ "path": "{install}/gamedata/extracted" }],
     "logs": [{ "path": "{data}/logs" }]

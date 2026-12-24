@@ -1,5 +1,5 @@
 <#
-Setup of The Conduit for Windows (Wii, PAL, RCJP8P): from your own extracted game files to a playable game,
+Setup of The Conduit for Windows (Wii, PAL RCJP8P or USA RCJE8P): from your own extracted game files to a playable game,
 all built on this PC (docs/PACKAGING.md). Nothing from the disc is part of this project: the setup checks your
 files, recompiles the game's code and builds the executable locally. It never decrypts and holds no keys: you
 extract the game's DATA partition yourself (Dolphin / DolphinTool, see INSTALL.txt).
@@ -319,6 +319,36 @@ $expect = foreach ($line in Get-Content -LiteralPath $HashList) {
 $expBytes = [int64](($expect | Measure-Object size -Sum).Sum)
 $dolExp = $expect | Where-Object { $_.path -eq 'sys/main.dol' } | Select-Object -First 1
 
+# The USA disc (RCJE8P): no list of its files' hashes exists yet, so its own file table (sys\fst.bin, 12-byte
+# entries: YAGCD / WiiBrew) gives names and sizes. main.dol must be the same program as the European disc's: every
+# address of the recompiler's config and the runtime belongs to that code.
+function Get-UsaExpected([string]$root) {
+    $sys = Join-Path $root 'sys'
+    foreach ($n in 'boot.bin', 'bi2.bin', 'apploader.img', 'fst.bin') {
+        $f = Get-Item -LiteralPath (Join-Path $sys $n) -ErrorAction SilentlyContinue
+        if (-not $f) { Fail-Input "a game file is missing in ${root}: sys/$n. Extract the DATA partition again (the whole partition)." }
+        [pscustomobject]@{ sha = ''; size = [int64]$f.Length; path = "sys/$n" }
+    }
+    $dolExp
+    $b = [IO.File]::ReadAllBytes((Join-Path $sys 'fst.bin'))
+    $u32 = { param($o) ([int64]$b[$o] -shl 24) -bor ([int64]$b[$o + 1] -shl 16) -bor ([int64]$b[$o + 2] -shl 8) -bor [int64]$b[$o + 3] }
+    $count = if ($b.Length -ge 12) { & $u32 8 } else { 0 }
+    if ($count -lt 2 -or $count * 12 -ge $b.Length) { Fail-Input "sys\fst.bin in $root is damaged: extract the DATA partition again." }
+    $dirs = New-Object System.Collections.Stack
+    $dirs.Push(@($count, 'files'))
+    for ($i = 1; $i -lt $count; $i++) {
+        while ($dirs.Count -gt 1 -and $i -ge $dirs.Peek()[0]) { [void]$dirs.Pop() }
+        $s = $count * 12 + ((& $u32 ($i * 12)) -band 0xFFFFFF)
+        $e = if ($s -lt $b.Length) { [Array]::IndexOf($b, [byte]0, [int]$s) } else { -1 }
+        if ($e -lt 0) { Fail-Input "sys\fst.bin in $root is damaged: extract the DATA partition again." }
+        $name = [Text.Encoding]::ASCII.GetString($b, [int]$s, [int]($e - $s))
+        if ($name -notmatch '^[\w\-. ()+&!,'']+$' -or $name -match '^\.+$') { Fail-Input "sys\fst.bin in $root has an unusable file name: extract the DATA partition again." }
+        $p = $dirs.Peek()[1] + '/' + $name
+        if ($b[$i * 12]) { $dirs.Push(@((& $u32 ($i * 12 + 8)), $p)) }
+        else { [pscustomobject]@{ sha = ''; size = (& $u32 ($i * 12 + 8)); path = $p } }
+    }
+}
+
 # the folder that holds sys\main.dol: the folder itself, DATA\ below it, or any one folder below it
 function Find-GameRoot([string]$dir) {
     if (-not $dir -or -not (Test-Path -LiteralPath $dir -PathType Container)) { return $null }
@@ -372,7 +402,7 @@ Say '  6  icon, play.cmd and shortcuts                (seconds)'
 Say ''
 Say 'Before you start, have ready:'
 Say '  - Visual Studio 2022 or newer with the C++ workload, Clang and CMake tools; the Vulkan SDK'
-Say '  - the DATA partition of your own The Conduit disc (PAL, RCJP8P), extracted with Dolphin / DolphinTool'
+Say '  - the DATA partition of your own The Conduit disc (PAL RCJP8P or USA RCJE8P), extracted with Dolphin / DolphinTool'
 Record 'install' 'title' $TitleId
 Record 'install' 'root' $Repo
 $ver = Join-Path $Repo 'VERSION.txt'
@@ -457,7 +487,7 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $recomp)) { Fail "the recompiler was not built ($recomp)" }
 Say 'recompiler ready'
 
-Step 3 'Your game files' 'Your extracted DATA partition: every file is checked against the PAL disc (RCJP8P) by size and SHA-1.'
+Step 3 'Your game files' 'Your extracted DATA partition: every file is checked before anything is built.'
 $src = $null
 if (-not $GameFolder) {
     $src = Find-GameRoot $Extracted
@@ -476,7 +506,15 @@ if ($GameFolder) {
     $copyNeeded = -not $InPlace -and -not ($src.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase))
 }
 $id = Test-GameId $src
-if ($id -ne $TitleId) { Fail-Input "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId). Only the European disc is supported (other versions have different code)." }
+$usa = $id -eq 'RCJE8P'
+if ($usa) {
+    $h = (Get-FileHash -LiteralPath (Join-Path $src 'sys\main.dol') -Algorithm SHA1).Hash
+    if ($h -ne $dolExp.sha) { Fail-Input "this USA disc (RCJE8P) has other program code than the European one (sys\main.dol SHA-1 $($h.ToLowerInvariant()), expected $($dolExp.sha.ToLowerInvariant())), so it cannot be used yet. Please report this line to the project." }
+    Say 'USA disc (RCJE8P): its program is identical to the European one. USA support is new and untested: please report how it runs.'
+    $expect = @(Get-UsaExpected $src)
+    $expBytes = [int64](($expect | Measure-Object size -Sum).Sum)
+}
+elseif ($id -ne $TitleId) { Fail-Input "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId) or USA (RCJE8P). Other versions are not supported." }
 if ($copyNeeded) {
     $target = Join-Path $Extracted 'DATA'
     Record 'items' 'game' (Rel $Extracted)  # (recorded before the copy: a stopped copy leaves part of it)
@@ -523,6 +561,7 @@ if ((Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFi
         if (-not (Test-Path -LiteralPath $p)) { $bad.Add("missing: $($e.path)"); continue }
         $len = (Get-Item -LiteralPath $p).Length
         if ($len -ne $e.size) { $bad.Add("wrong size: $($e.path) ($len bytes, expected $($e.size))"); continue }
+        if (-not $e.sha) { $done += $e.size; Progress $done $expBytes; continue }  # (USA: size only)
         $fs = [IO.File]::OpenRead($p)
         try { $h = [BitConverter]::ToString($sha1.ComputeHash($fs)).Replace('-', '') } finally { $fs.Close() }
         if ($h -ne $e.sha) { $bad.Add("different content: $($e.path) (SHA-1 $($h.Substring(0, 12).ToLowerInvariant())..., expected $($e.sha.Substring(0, 12).ToLowerInvariant())...)") }
@@ -530,9 +569,10 @@ if ((Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFi
         Progress $done $expBytes
     }
     if ($bad.Count) {
-        Fail-Input ("{0} of the {1} game files in {2} do not match the PAL disc (RCJP8P):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
+        Fail-Input ("{0} of the {1} game files in {2} do not match the disc ($id):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
     }
     Set-Content -LiteralPath $stampFile -Value $stamp -Encoding UTF8
+    if ($usa) { Say 'USA disc: main.dol checked by SHA-1, the other files by presence and size only (no hash list for this disc yet)' }
     Say "game files: all $(@($expect).Count) files verified ($([math]::Round($expBytes / 1GB, 2)) GB), SHA-1 of main.dol $($dolExp.sha.Substring(0, 8).ToLowerInvariant())... as expected"
 }
 
@@ -573,7 +613,7 @@ else { Step 6 'Finishing' 'Your saves folder, play.cmd, and "The Conduit" shortc
 $User = Abs $UserDir
 New-Item -ItemType Directory -Force $User | Out-Null
 Record 'items' 'user' (Rel $User)
-Say "saves and settings: $User (the game's NAND: $User\nand\title\00010000\52434a50)"
+Say "saves and settings: $User (the game's NAND: $User\nand\title\00010000\$(if ($usa) { '52434a45' } else { '52434a50' }))"
 $runArgs = "--gamedata `"$game`" --user `"$User`""
 # the PC additions the user turned off (default: none, so the game's own PC defaults apply)
 $off = @{}

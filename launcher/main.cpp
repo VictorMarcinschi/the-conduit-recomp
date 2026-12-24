@@ -150,7 +150,7 @@ std::string find_dol(const std::string& root) {
 int main(int argc, char** argv) {
   Options opt = parse(argc, argv);
   wrc::log_init(opt.log.empty() ? nullptr : opt.log.c_str());
-  WRC_INFO("The Conduit (RCJP8P) static recompilation");
+  WRC_INFO("The Conduit (RCJP8P / RCJE8P) static recompilation");
   WRC_INFO("gamedata=%s user=%s headless=%d seconds=%.1f vulkan=%d generated=%d", opt.gamedata.c_str(),
            opt.userdata.c_str(), opt.headless, opt.seconds, WRC_HAVE_VULKAN, WRC_HAVE_GENERATED);
   apply_pc_defaults(opt.headless);

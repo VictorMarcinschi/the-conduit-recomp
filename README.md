@@ -17,6 +17,10 @@ partition yourself with a tool of your choice.
 
 Target: **RCJP8P** (Europe / PAL, English, French, German, Spanish, Italian).
 
+**USA (RCJE8P): experimental, not yet tried with a real disc.** Public evidence says it runs the same
+program as the European version ([docs/USA_RCJE8P.md](docs/USA_RCJE8P.md)). The setup accepts a USA disc only if
+its `main.dol` is byte-identical to the European one, and stops with a clear message otherwise.
+
 ## Screenshots
 
 Captured from the recompiled game running on Windows; resized only.
@@ -98,8 +102,8 @@ build tools in [What you need](#what-you-need) must be installed first; 5 to 15 
   same in a console and makes `play.cmd` and shortcuts. Start the game with `TheConduit.exe` or
   `play.cmd`.
 
-Either way every game file is checked against the PAL disc (size and SHA-1) before anything is
-built; a rerun skips what is already done. Details: [docs/PACKAGING.md](docs/PACKAGING.md); the
+Either way every game file is checked (size and SHA-1; on a USA disc SHA-1 for `main.dol` and sizes for the
+rest) before anything is built; a rerun skips what is already done. Details: [docs/PACKAGING.md](docs/PACKAGING.md); the
 player's guide is `INSTALL.txt` in the zip. The manual steps follow.
 
 ## Building
