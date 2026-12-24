@@ -265,7 +265,7 @@ void cp_write(CPU&, uint32_t off, uint32_t size, uint32_t v) {
 
 // ---- PI FIFO + gather pipe ---------------------------------------------------------------------
 uint32_t g_pi_base = 0, g_pi_end = 0, g_pi_wp = 0;  // wp: address | bit 29 wrapped
-uint8_t g_gather[32];
+uint8_t g_gather[32 + 4];  // a write that crosses the end of a burst spills into the last 4
 uint32_t g_gather_n = 0;
 
 // Linked mode: wait while the burst at `a` would overwrite FIFO data the CP has not read yet.
@@ -313,9 +313,15 @@ void burst() {
 }
 
 void gather_write(CPU&, uint32_t, uint32_t size, uint32_t v) {
-  for (uint32_t i = 0; i < size; ++i) {
-    g_gather[g_gather_n++] = uint8_t(v >> (8 * (size - 1 - i)));
-    if (g_gather_n == 32) burst();
+  const uint32_t be = _byteswap_ulong(v << (8 * (4 - size)));
+  std::memcpy(g_gather + g_gather_n, &be, 4);
+  g_gather_n += size;
+  if (g_gather_n < 32) return;
+  const uint32_t rest = g_gather_n - 32;
+  burst();  // sends 32 bytes, empties the buffer
+  if (rest) {
+    std::memcpy(g_gather, g_gather + 32, 4);
+    g_gather_n = rest;
   }
 }
 

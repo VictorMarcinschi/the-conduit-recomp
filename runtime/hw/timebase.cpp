@@ -32,12 +32,16 @@ void kick_clock(uint64_t tb_deadline) {
   if (tb_deadline < g_clock_planned.load(std::memory_order_seq_cst)) SetEvent(g_clock_event);
 }
 
+std::atomic<bool> g_ready{false};
 void init() {
+  if (g_ready.load(std::memory_order_acquire)) [[likely]]
+    return;
   std::call_once(g_init, [] {
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_qpc0);
     g_guest_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_clock_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_ready.store(true, std::memory_order_release);
   });
 }
 
@@ -45,6 +49,8 @@ uint64_t raw_tb() {
   LARGE_INTEGER now;
   QueryPerformanceCounter(&now);
   uint64_t d = uint64_t(now.QuadPart - g_qpc0.QuadPart), f = uint64_t(g_freq.QuadPart);
+  // The usual 10 MHz counter: 60.75 / 10 = 243 / 40, the same integer without two divisions by f.
+  if (f == 10000000) return d * 243 / 40;
   // d * 60.75 MHz / f split into whole seconds and remainder: no overflow, no 128-bit helpers.
   return (d / f) * kTimebaseHz + (d % f) * kTimebaseHz / f;
 }
@@ -75,7 +81,16 @@ void dec_write(uint32_t v) {
   g_dec_tb0 = tb_now();
   // A value with bit 31 set has already "passed zero": no exception until it wraps (not modelled).
   g_dec_armed = !(v & 0x80000000u);
-  if (g_dec_armed.load()) kick_clock(dec_deadline());
+  if (!g_dec_armed.load()) return;
+  // The alarm code writes 0 for an alarm that is already due (14,000 of 18,700 signals to the clock
+  // thread in the 04_01 lobby, 5 % of the game thread): due now, and the guest thread, which is the
+  // one writing here, looks at its next safe point. No clock thread needed.
+  if (v < 6) {  // 0.1 us
+    g_dec_tb0 = g_dec_tb0.load() - v - 1;
+    g_irq_pending.store(1, std::memory_order_seq_cst);
+    return;
+  }
+  kick_clock(dec_deadline());
 }
 
 uint32_t dec_read() { return uint32_t(g_dec_value.load() - uint32_t(tb_now() - g_dec_tb0.load())); }

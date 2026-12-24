@@ -31,6 +31,11 @@
 - The guest host thread delivers an interrupt only at a **safe point** and only while MSR[EE]
   is set: at loop back-edges in recompiled code (`WRC_POLL`: one relaxed load + branch), when
   `mtmsr` turns EE on, and in the idle wait.
+- The pending flag has two values: 1 = something new, look at ticks and interrupt lines; 2 = only
+  an interrupt already seen that waits for MSR[EE]. With EE off a poll that finds 2 returns at
+  once; the wake-ups of devices and of the clock thread always write 1.
+- A decrementer value below 6 (0.1 us; the alarm code writes 0 for an alarm that is already due)
+  is due at once: the guest thread sets the pending flag itself, without the clock thread.
 - Delivery is what the exception vector does: snapshot the CPU, write the registers into the
   current OSContext with state bit 0x2, clear MSR[EE], call the recompiled
   `__OSDispatchInterrupt(4, context)` under `setjmp`; its final `OSLoadContext(context)` returns

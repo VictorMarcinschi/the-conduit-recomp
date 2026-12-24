@@ -656,3 +656,29 @@ Ray tracing (AO + bounce + shadows) on or off made no difference there either (r
 44.9-47.6 off, 45.1-51.4 on). It is off by default since 2026-12-24 for the sake of slower GPUs
 (not measured). Runs of one build differ by 10 fps and more on the test PC (two core groups): pin
 the run to one group for A/Bs, and leave `WRC_WAIT_PROBE` off.
+
+## The game thread: safe points, timers, float helpers (2026-12-24)
+
+Same scene (04_01 lobby, 4K / 60). What the counters and profiles (runs irqcount, gameprof2,
+dechist) showed, and what changed:
+
+- **Safe points: 385,000 -> about 4,000 per second**, for ~2,700 interrupts per second. With
+  interrupts disabled and one waiting, every loop back-edge redid the whole safe point (clock read
+  twice, ticks, interrupt lines). The pending flag now says "nothing new" (docs/RUNTIME.md).
+- Delivery copied the CPU state twice including the 16 KB shadow return stack; now registers only.
+- 14,000 of 18,700 signals to the clock thread were for alarms already due; the guest thread now
+  handles those itself.
+- `lfs` / `stfs` conversion, `force25`, `fma_single` and float `psq_l` / `psq_st` are inline in
+  guest.h, rare cases stay calls. Indirect calls use one table instead of a map and a binary
+  search, hardware registers a table per word, the gather pipe writes whole words. The CPU, clock,
+  interrupt and thread sources joined `WRC_HOT_SOURCES`.
+
+Checked: PowerPC tests 76,631 vectors, 0 mismatches (Release and Debug); old against new helpers on
+random and edge values in all rounding modes, 144 million checks, 0 mismatches (NaN payloads
+compared after `fixnan`, as generated code uses them); thread self-test 6 of 6; 01_01, the logo and title movies and a normal
+start at 60 fps, game clock x1.00, no audio underruns.
+
+Another program's game was on the GPU during the A/B, so frame rates are not comparable. Measured
+instead: samples inside the frame function 0x8005CDE8 per rendered frame. **Old 15.1 and 13.2 ms,
+new 8.3, 8.8 and 8.7 ms.** New runs that had the GPU to themselves held 59.9-60.0 fps in every lobby
+window (gtwk2new, gtcm2new). An old exe needs its own PDB to be profiled: build it in a worktree.

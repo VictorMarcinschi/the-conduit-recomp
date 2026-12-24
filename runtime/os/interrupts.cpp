@@ -6,6 +6,8 @@
 #include <string>
 #include <cstdio>
 #include <atomic>
+#include <cstddef>
+#include <cstring>
 #include <vector>
 
 #include "core/log.h"
@@ -24,6 +26,8 @@ namespace wrc::os {
 namespace {
 std::atomic<uint32_t> g_cause{0};
 std::atomic<uint32_t> g_mask{0};
+std::atomic<uint64_t> g_n_safe{0}, g_n_ext{0}, g_n_dec{0};  // counts for the status line
+void count(std::atomic<uint64_t>& n) { n.store(n.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
 constexpr uint32_t kMsrEE = 0x8000;
 constexpr uint32_t kExcExternal = 4, kExcDecrementer = 8;  // __OS_EXCEPTION_* numbers
 
@@ -59,7 +63,15 @@ void deliver(CPU& c, uint32_t exception, uint32_t handler) {
   GuestThread* t = current();
   if (t->irq_depth >= 4) fatal("interrupts nested more than 4 deep");
   uint32_t ctx = rd32(c, kCurrentContext);
-  CPU saved = c;
+  // The registers; the return stack stays: the handler only uses entries above this depth.
+#if WRC_DEV_CHECKS
+  constexpr size_t kSaved = offsetof(CPU, ret_stack);
+  const uint32_t ret_depth = c.ret_depth;
+#else
+  constexpr size_t kSaved = sizeof(CPU);
+#endif
+  alignas(CPU) uint8_t saved[kSaved];
+  std::memcpy(saved, &c, kSaved);
   for (uint32_t i = 0; i < 32; ++i) wr32(c, ctx + 4 * i, c.r[i]);
   wr32(c, ctx + kCtxCr, get_cr(c));
   wr32(c, ctx + kCtxLr, c.lr);
@@ -79,7 +91,10 @@ void deliver(CPU& c, uint32_t exception, uint32_t handler) {
   }
   GuestThread* me = current();  // same thread: the fiber that set the frame
   me->irq_depth--;
-  c = saved;
+  std::memcpy(static_cast<void*>(&c), saved, kSaved);
+#if WRC_DEV_CHECKS
+  c.ret_depth = ret_depth;
+#endif
 }
 
 struct Tick {
@@ -115,19 +130,26 @@ void safe_point_impl(CPU& c) {
   // interrupts are checked must cause the next safe point, not be cleared here (lost-wakeup race
   // with the clock thread: device ticks stopped for good, boot hang in run aud8).
   g_irq_pending.store(0, std::memory_order_seq_cst);
+  count(g_n_safe);
   run_ticks(c);
   for (;;) {
     bool ext = (g_cause.load() & g_mask.load()) != 0;
     bool dec = hw::dec_expired();
     if (!ext && !dec) return;
     if (!(c.msr & kMsrEE)) {
-      g_irq_pending.store(1, std::memory_order_relaxed);  // deliver when EE comes back
+      // Deliver when EE comes back. Unless something new was signalled meanwhile this is a 2:
+      // polls with EE off then cost nothing (each one used to redo all of this: 385,000 safe
+      // points for 2,700 interrupts per second in the 04_01 lobby, run irqcount).
+      uint32_t none = 0;
+      g_irq_pending.compare_exchange_strong(none, 2);
       return;
     }
     if (ext) {
+      count(g_n_ext);
       deliver(c, kExcExternal, sym::__OSDispatchInterrupt);
     } else {
       hw::dec_ack();
+      count(g_n_dec);
       deliver(c, kExcDecrementer, sym::DecrementerExceptionCallback);
     }
   }
@@ -135,12 +157,13 @@ void safe_point_impl(CPU& c) {
 }  // namespace
 
 std::string tick_debug_state() {
-  char b[200];
+  char b[320];
   uint64_t now = hw::tb_now(), soon = UINT64_MAX;
   for (auto& t : g_ticks) soon = std::min(soon, t.next);
-  std::snprintf(b, sizeof b, "ticks: in_ticks %d, irq_pending %u, soonest tick in %lld us, cause 0x%X mask 0x%X",
+  std::snprintf(b, sizeof b, "ticks: in_ticks %d, irq_pending %u, soonest tick in %lld us, cause 0x%X mask 0x%X; so far %llu safe points, %llu external + %llu decrementer interrupts",
                 g_in_ticks, g_irq_pending.load(), (long long)((int64_t(soon) - int64_t(now)) * 1000000 / int64_t(hw::kTimebaseHz)),
-                g_cause.load(), g_mask.load());
+                g_cause.load(), g_mask.load(), (unsigned long long)g_n_safe.load(), (unsigned long long)g_n_ext.load(),
+                (unsigned long long)g_n_dec.load());
   return b;
 }
 

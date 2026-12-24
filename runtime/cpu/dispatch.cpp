@@ -1,5 +1,7 @@
 // Indirect calls, native registrations, and the loud failure paths of generated code.
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <string>
 #include <cstdio>
 #include <vector>
@@ -25,10 +27,35 @@ std::unordered_map<uint32_t, GuestFn>& natives() {
   static std::unordered_map<uint32_t, GuestFn> m;
   return m;
 }
+// One pointer per instruction word from the first to the last function: indirect calls look up
+// here instead of in the map and by binary search. Natives replace their entry.
+std::atomic<GuestFn*> g_table{nullptr};
+uint32_t g_table_base = 0, g_table_words = 0;
+std::once_flag g_table_once;
+GuestFn* table() {
+  if (GuestFn* t = g_table.load(std::memory_order_acquire)) [[likely]]
+    return t;
+  std::call_once(g_table_once, [] {
+    if (g_dispatch_count) {
+      g_table_base = g_dispatch[0].addr;
+      g_table_words = (g_dispatch[g_dispatch_count - 1].addr - g_table_base) / 4 + 1;
+    }
+    auto* t = static_cast<GuestFn*>(std::calloc(size_t(g_table_words) + 1, sizeof(GuestFn)));
+    if (!t) fatal("no memory for the dispatch table");
+    for (uint32_t i = 0; i < g_dispatch_count; ++i) t[(g_dispatch[i].addr - g_table_base) / 4] = g_dispatch[i].fn;
+    g_table.store(t, std::memory_order_release);
+  });
+  return g_table.load(std::memory_order_acquire);
+}
 constexpr uint32_t kNativeReturnLr = 0xFFFFFFF0u;  // LR seen by guest code called from native code
 }  // namespace
 
-void register_native(uint32_t addr, GuestFn fn) { natives()[addr] = fn; }
+void register_native(uint32_t addr, GuestFn fn) {
+  natives()[addr] = fn;
+  GuestFn* t = table();
+  const uint32_t off = addr - g_table_base;
+  if (!(off & 3) && off / 4 < g_table_words) t[off / 4] = fn;
+}
 
 void native_return(CPU& c) {
 #if WRC_DEV_CHECKS
@@ -46,7 +73,11 @@ GuestFn generated_function(uint32_t target) {
 }
 
 GuestFn lookup(uint32_t target) {
-  if (!natives().empty()) {
+  GuestFn* t = table();
+  const uint32_t off = target - g_table_base;
+  if (!(off & 3) && off / 4 < g_table_words) [[likely]]
+    return t[off / 4];
+  if (!natives().empty()) {  // outside the recompiled code
     auto it = natives().find(target);
     if (it != natives().end()) return it->second;
   }

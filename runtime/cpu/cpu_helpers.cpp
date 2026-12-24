@@ -56,7 +56,7 @@ double nan_result(double a, double b, double c) {
 
 // Broadway rounds frC to 25 significant bits for single-precision multiplies (round half up at
 // bit 27 of the double; behaviour documented in Dolphin's notes, checked by differential tests).
-double force25(double c) {
+double force25_special(double c) {
   uint64_t u = dbits(c);
   uint32_t e = uint32_t(u >> 52) & 0x7FF;
   if (e == 0x7FF) return c;  // keep Inf / NaN
@@ -72,26 +72,12 @@ double force25(double c) {
     m = (m & ~((1ull << drop) - 1)) + (m & half ? (1ull << drop) : 0);
     return bitsd((u & 0x8000000000000000ull) | m);  // a carry into bit 52 is the right normal
   }
-  u = (u & 0xFFFFFFFFF8000000ull) + (u & 0x0000000008000000ull);
-  return bitsd(u);
+  return c;  // normal: force25 in guest.h
 }
 
-// a * c + b rounded once to single precision (PowerPC fused single ops). Fast path: when the
-// product is exact in double (always for single inputs), two-sum gives the exact error of the
-// sum and round-to-odd makes the final double -> single conversion a single correct rounding
-// (double has more than 2 * 24 + 2 bits). Otherwise: fma in round-toward-zero, inexact -> odd.
-double fma_single(double a, double c, double b) {
-  double p = a * c;
-  if (std::fma(a, c, -p) == 0.0 && std::isfinite(p)) {
-    double s = p + b;
-    if (!std::isfinite(s)) return round_single(s);
-    double bb = s - p;
-    double err = (p - (s - bb)) + (b - bb);
-    if (err == 0.0) return round_single(s);
-    uint64_t u = dbits(s);
-    if ((err > 0) != (s > 0)) u -= 1;  // exact |x| < |s|: step toward zero (truncation)
-    return round_single(bitsd(u | 1));  // sticky bit
-  }
+// fma_single (guest.h) when the product is not exact in double: fma in round-toward-zero,
+// inexact -> odd, then one rounding to single.
+double fma_single_slow(double a, double c, double b) {
   unsigned old = _mm_getcsr();
   _mm_setcsr((old & ~(_MM_ROUND_MASK | _MM_EXCEPT_MASK)) | _MM_ROUND_TOWARD_ZERO);
   volatile double r = std::fma(a, c, b);
@@ -260,7 +246,7 @@ void quant(CPU& c, uint32_t ea, uint32_t type, int scale, double v, uint32_t* si
 int sext6(uint32_t v) { return int(v & 0x3F) - ((v & 0x20) ? 64 : 0); }
 }  // namespace
 
-void psq_load(CPU& c, uint32_t frd, uint32_t ea, uint32_t w, uint32_t gqr) {
+void psq_load_quantized(CPU& c, uint32_t frd, uint32_t ea, uint32_t w, uint32_t gqr) {
   uint32_t g = c.gqr[gqr], type = (g >> 16) & 7, size;
   int scale = sext6(g >> 24);
   double v0 = dequant(c, ea, type, scale, &size);
@@ -269,7 +255,7 @@ void psq_load(CPU& c, uint32_t frd, uint32_t ea, uint32_t w, uint32_t gqr) {
   c.f[frd].ps1 = v1;
 }
 
-void psq_store(CPU& c, uint32_t frs, uint32_t ea, uint32_t w, uint32_t gqr) {
+void psq_store_quantized(CPU& c, uint32_t frs, uint32_t ea, uint32_t w, uint32_t gqr) {
   uint32_t g = c.gqr[gqr], type = g & 7, size;
   int scale = sext6(g >> 8);
   double v0 = c.f[frs].ps0, v1 = c.f[frs].ps1;

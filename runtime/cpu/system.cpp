@@ -12,28 +12,45 @@ std::atomic<uint32_t> g_irq_pending{0};
 void (*g_safe_point_hook)(CPU& c) = nullptr;  // set by the OS layer (os/interrupts.cpp)
 
 void safe_point(CPU& c) {
+  if (!(c.msr & 0x8000) && g_irq_pending.load(std::memory_order_relaxed) == 2) return;  // still waiting for EE
   if (g_safe_point_hook) g_safe_point_hook(c);
 }
 
 // ---- hardware registers ----------------------------------------------------------------------
 namespace hw {
 namespace {
-std::vector<MmioBlock>& blocks() {
-  static std::vector<MmioBlock> b;
-  return b;
-}
+std::vector<MmioBlock> g_blocks;
+// Which block answers a register, per word of the three 64 KB areas in use (0xCC00, 0xCD00, 0xCD80):
+// 0 not looked up yet, 0xFF none, else index + 1. Filled on first use.
+uint8_t g_where[3][0x4000];
 // Exact addresses: 0xCC... are the legacy Flipper blocks (CP, PE, VI, PI, MI, DSP), 0xCD... are
 // Hollywood's (IPC 0xCD000000, DI / SI / EXI / AI at 0xCD006xxx, 0xCD800000); not mirrors.
 // The smallest block containing the address wins, so a device can own a few registers inside a
 // larger block (the GX FIFO registers 0xCC00300C-0x17 inside PI).
-const MmioBlock* find(uint32_t ea) {
+const MmioBlock* search(uint32_t ea) {
   const MmioBlock* best = nullptr;
-  for (auto& b : blocks())
+  for (auto& b : g_blocks)
     if (ea >= b.base && ea < b.base + b.size && (!best || b.size < best->size)) best = &b;
   return best;
 }
+const MmioBlock* find(uint32_t ea) {
+  const uint32_t hi = ea >> 16;
+  const int area = hi == 0xCC00 ? 0 : hi == 0xCD00 ? 1 : hi == 0xCD80 ? 2 : -1;
+  if (area < 0) return search(ea);
+  uint8_t& w = g_where[area][(ea & 0xFFFF) >> 2];
+  if (!w) {
+    const MmioBlock* b = search(ea);
+    w = b ? uint8_t(b - g_blocks.data() + 1) : 0xFF;
+  }
+  return w == 0xFF ? nullptr : &g_blocks[w - 1];
+}
 }  // namespace
-void register_block(const MmioBlock& b) { blocks().push_back(b); }
+void register_block(const MmioBlock& b) {
+  if ((b.base | b.size) & 3) fatal("register block %s is not word aligned", b.name);
+  if (g_blocks.size() >= 0xFE) fatal("too many register blocks");
+  g_blocks.push_back(b);
+  std::memset(g_where, 0, sizeof g_where);
+}
 }  // namespace hw
 
 namespace {

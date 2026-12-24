@@ -244,6 +244,11 @@ what to test, where, which switch, what result means what, status.
   (`WRC_MOUSE_SENS=0.5` / `2`), left click fires, Esc opens the pause menu with a cursor,
   Alt-Tab releases the mouse, clicking back captures again.
 
+## Game thread speed-up (2026-12-24, to confirm live)
+
+Play a few minutes with sound, best in 04_01 (the lobby), 4K / 60: steadier 60 fps than before, no audio
+crackle, movies and controls as before. Interrupt timing changed, so watch for a hang or a stall.
+
 ## Aiming while zoomed (2026-12-24, to confirm live)
 - Any windowed run, right mouse to zoom: a mouse move should cover the same distance on the screen
   as unzoomed, with every weapon that zooms, and be normal again on leaving the zoom. Mouse and

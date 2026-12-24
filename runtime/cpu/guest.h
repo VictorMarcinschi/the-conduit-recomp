@@ -219,8 +219,19 @@ uint64_t single_to_double_bits(uint32_t s);
 // exponent in single range: bits moved; denormal range: shifted; otherwise truncated bits.
 uint32_t double_to_single_bits(uint64_t d);
 
-WRC_FORCEINLINE double lfs_value(uint32_t s) { return bitsd(single_to_double_bits(s)); }
-WRC_FORCEINLINE uint32_t stfs_value(double d) { return double_to_single_bits(dbits(d)); }
+// The common cases inline (they were calls, several per cent of the game thread); the rest above.
+WRC_FORCEINLINE double lfs_value(uint32_t s) {
+  const uint32_t e = s & 0x7F800000u;
+  if ((e != 0 && e != 0x7F800000u) || (s << 1) == 0) [[likely]]
+    return double(bitsf(s));  // normal or zero: the conversion is exact in every mode
+  return bitsd(single_to_double_bits(s));
+}
+WRC_FORCEINLINE uint32_t stfs_value(double d) {
+  const uint64_t u = dbits(d);
+  if ((uint32_t(u >> 52) & 0x7FF) > 896 || (u << 1) == 0) [[likely]]
+    return uint32_t((u >> 32) & 0xC0000000u) | uint32_t((u >> 29) & 0x3FFFFFFFu);
+  return double_to_single_bits(u);
+}
 
 // Round a double result to single precision (single-precision arithmetic results).
 WRC_FORCEINLINE double round_single(double d) { return double(float(d)); }
@@ -245,9 +256,35 @@ WRC_FORCEINLINE double fneg_result(double r, double a, double b, double c) {
 // Broadway single-precision multiply uses frC rounded to 25 bits of mantissa (750CL UM 12.x;
 // behaviour also documented by Dolphin). Applied to the c operand of fmuls / fmadds family
 // and the paired-single multiplies.
-double force25(double c);
-// a * c + b with one rounding to single precision (fmadds family, ps_madd family).
-double fma_single(double a, double c, double b);
+double force25_special(double c);  // zero, denormal, Inf, NaN
+WRC_FORCEINLINE double force25(double c) {
+  uint64_t u = dbits(c);
+  const uint32_t e = uint32_t(u >> 52) & 0x7FF;
+  if (e == 0 || e == 0x7FF) [[unlikely]]
+    return force25_special(c);
+  u = (u & 0xFFFFFFFFF8000000ull) + (u & 0x0000000008000000ull);
+  return bitsd(u);
+}
+// a * c + b rounded once to single precision (fmadds family, ps_madd family). Fast path: when the
+// product is exact in double (always for single inputs), two-sum gives the exact error of the
+// sum and round-to-odd makes the final double -> single conversion a single correct rounding
+// (double has more than 2 * 24 + 2 bits). Otherwise fma_single_slow.
+double fma_single_slow(double a, double c, double b);
+WRC_FORCEINLINE bool finite_bits(double d) { return (dbits(d) & 0x7FF0000000000000ull) != 0x7FF0000000000000ull; }
+WRC_FORCEINLINE double fma_single(double a, double c, double b) {
+  const double p = a * c;
+  if (!(std::fma(a, c, -p) == 0.0 && finite_bits(p))) [[unlikely]]
+    return fma_single_slow(a, c, b);
+  const double s = p + b;
+  if (!finite_bits(s)) [[unlikely]]
+    return round_single(s);
+  const double bb = s - p;
+  const double err = (p - (s - bb)) + (b - bb);
+  if (err == 0.0) return round_single(s);
+  uint64_t u = dbits(s);
+  if ((err > 0) != (s > 0)) u -= 1;  // exact |x| < |s|: step toward zero (truncation)
+  return round_single(bitsd(u | 1));  // sticky bit
+}
 
 // Estimates with Broadway's precision.
 double fres_estimate(double b);
@@ -262,8 +299,26 @@ void fpscr_changed(CPU& c);
 WRC_FORCEINLINE void fpscr_cr1(CPU& c) { c.crf[1] = uint8_t(c.fpscr >> 28); }
 
 // Paired-single quantized load / store (750CL UM 12.4: GQR type and scale).
-void psq_load(CPU& c, uint32_t frd, uint32_t ea, uint32_t w, uint32_t gqr);
-void psq_store(CPU& c, uint32_t frs, uint32_t ea, uint32_t w, uint32_t gqr);
+// Types 0-3 are plain floats, by far the most common; the integer types are calls.
+void psq_load_quantized(CPU& c, uint32_t frd, uint32_t ea, uint32_t w, uint32_t gqr);
+void psq_store_quantized(CPU& c, uint32_t frs, uint32_t ea, uint32_t w, uint32_t gqr);
+WRC_FORCEINLINE void psq_load(CPU& c, uint32_t frd, uint32_t ea, uint32_t w, uint32_t gqr) {
+  if (c.gqr[gqr] & 0x00040000u) return psq_load_quantized(c, frd, ea, w, gqr);
+  const double v0 = lfs_value(rd32(c, ea));
+  const double v1 = w ? 1.0 : lfs_value(rd32(c, ea + 4));
+  c.f[frd].ps0 = v0;
+  c.f[frd].ps1 = v1;
+}
+WRC_FORCEINLINE uint32_t psq_single(double d) {
+  const uint32_t s = stfs_value(d);
+  return (s & 0x7F800000u) == 0 ? s & 0x80000000u : s;  // denormals flushed to zero (Dolphin-checked)
+}
+WRC_FORCEINLINE void psq_store(CPU& c, uint32_t frs, uint32_t ea, uint32_t w, uint32_t gqr) {
+  if (c.gqr[gqr] & 0x00000004u) return psq_store_quantized(c, frs, ea, w, gqr);
+  const double v0 = c.f[frs].ps0, v1 = c.f[frs].ps1;
+  wr32(c, ea, psq_single(v0));
+  if (!w) wr32(c, ea + 4, psq_single(v1));
+}
 
 // ---- System ---------------------------------------------------------------------------------
 void mtspr(CPU& c, uint32_t spr, uint32_t v);
@@ -280,7 +335,9 @@ void invalid_insn(CPU& c, uint32_t pc, uint32_t word);
 
 // ---- Interrupt safe points -------------------------------------------------------------------
 // Non-zero while an interrupt or decrementer event may be deliverable. Devices set it from host
-// threads; generated code polls it at loop back-edges (docs/RUNTIME.md).
+// threads; generated code polls it at loop back-edges (docs/RUNTIME.md). 1 = something new (a
+// deadline passed, a device raised a line); 2 = only an interrupt already seen that waits for
+// MSR[EE]: with EE off safe_point returns at once.
 extern std::atomic<uint32_t> g_irq_pending;
 void safe_point(CPU& c);
 // Function-entry trace (dev tool): generated functions start with WRC_FN_ENTRY; it is empty unless
