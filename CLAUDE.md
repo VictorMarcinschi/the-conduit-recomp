@@ -326,7 +326,9 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-24: **Zoom aim, ray tracing opt-in, vertex loader** (after a player report). Direct aim scales with the
   view angle (docs/INPUT.md). Ray tracing is no longer a PC default (`WRC_RT_AO/GI/SHADOWS=1`, launcher settings,
   setup `-PcOn`). Vertex loader 3x faster, pictures identical, but the 04_01 lobby (~50 fps headless at 4K) is limited by
-  the game thread, next to look at (docs/PERFORMANCE.md, last section). Live checks open for all three.
+  the game thread, next to look at (docs/PERFORMANCE.md, last section). Zoom aim seen live
+  (visgamethread at 60, visfps30 at 30 fps): "Same, both good". Live look at the ray tracing default still open.
 - 2026-12-24: **Game thread: 13-15 -> 8-9 ms of work per frame in the 04_01 lobby** (docs/PERFORMANCE.md, last section):
   polls with interrupts off no longer redo the safe point (385,000 -> 4,000 per second), alarms already due skip the
-  clock thread, float / psq helpers inline in guest.h, table dispatch. PowerPC tests 0 mismatches. Not seen live yet.
+  clock thread, float / psq helpers inline in guest.h, table dispatch. PowerPC tests 0 mismatches.
+  Seen live (visgamethread, 4K / 60: median 59.9 fps, lowest 5 s 57.2, one audio underrun).

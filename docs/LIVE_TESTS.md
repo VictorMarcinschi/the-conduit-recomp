@@ -210,6 +210,11 @@ what to test, where, which switch, what result means what, status.
 
 ## Done
 
+- **Aiming while zoomed + game thread speed-up** (2026-12-24, docs/INPUT.md "Zoom", docs/PERFORMANCE.md last
+  section). 04_01, 4K fullscreen with sound, ray tracing off. Run visgamethread (60 fps, 300 s): median 59.9 fps,
+  lowest 5 s 57.2, one audio underrun (about 4:25-4:30, cause not known). Run visfps30 (`WRC_FPS=30`, 202 s): 29.9-30.0,
+  no underruns. No hang or error in either log. **Verdict 2026-12-24, zoomed aiming at 30 against 60 fps: "Same, both
+  good".** Not reported separately: controller stick, every weapon that zooms.
 - **Bump and gloss on characters, world and weapons** (2026-11-14, always on, docs/GX_RCJP8P.md
   "Bump stages and add previous"). Any visible run; 04_01 (`userdata\overlay\level04_01`) for the
   suit enemies. Expected: the agents' suits are black with a thin light rim instead of grey-white;
@@ -243,16 +248,6 @@ what to test, where, which switch, what result means what, status.
 - Run with `WRC_MOUSELOOK=1`; click into the window to capture. Check: turning speed
   (`WRC_MOUSE_SENS=0.5` / `2`), left click fires, Esc opens the pause menu with a cursor,
   Alt-Tab releases the mouse, clicking back captures again.
-
-## Game thread speed-up (2026-12-24, to confirm live)
-
-Play a few minutes with sound, best in 04_01 (the lobby), 4K / 60: steadier 60 fps than before, no audio
-crackle, movies and controls as before. Interrupt timing changed, so watch for a hang or a stall.
-
-## Aiming while zoomed (2026-12-24, to confirm live)
-- Any windowed run, right mouse to zoom: a mouse move should cover the same distance on the screen
-  as unzoomed, with every weapon that zooms, and be normal again on leaving the zoom. Mouse and
-  controller stick. `WRC_AIM_ZOOM_SCALE=0` = the old speed, to compare.
 
 ## Display options: resolution, fullscreen, 60 fps (2026-11-11, opt-in, to confirm live)
 All off by default. Set the variables in the shell, then `tools\boot_visible.ps1 -Seconds 600`.
