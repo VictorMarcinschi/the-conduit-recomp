@@ -14,18 +14,15 @@ inline uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | p[1] << 1
 const uint32_t kCompSize[8] = {1, 1, 2, 2, 4, 0, 0, 0};
 const uint32_t kColSize[8] = {2, 3, 4, 2, 3, 4, 0, 0};
 
-float comp(const uint8_t* p, uint32_t fmt, float scale) {
-  switch (fmt) {
-    case 0: return p[0] * scale;
-    case 1: return int8_t(p[0]) * scale;
-    case 2: return be16(p) * scale;
-    case 3: return int16_t(be16(p)) * scale;
-    default: {
-      uint32_t v = be32(p);
-      float f;
-      std::memcpy(&f, &v, 4);
-      return f;
-    }
+// One component, format fixed at compile time (4 and the invalid 5-7: the raw f32 bits).
+template <uint32_t Fmt> inline void comp(float* o, const uint8_t* p, float scale) {
+  if constexpr (Fmt == 0) *o = p[0] * scale;
+  else if constexpr (Fmt == 1) *o = int8_t(p[0]) * scale;
+  else if constexpr (Fmt == 2) *o = be16(p) * scale;
+  else if constexpr (Fmt == 3) *o = int16_t(be16(p)) * scale;
+  else {
+    const uint32_t v = be32(p);
+    std::memcpy(o, &v, 4);
   }
 }
 
@@ -56,16 +53,51 @@ struct Attr {
   uint32_t array = 0;
 };
 
-const uint8_t* fetch(const gx::GxState& g, const uint8_t*& p, const Attr& a, uint32_t direct_size) {
-  if (a.type == 1) {
-    const uint8_t* r = p;
-    p += direct_size;
-    return r;
+// The attributes are decoded one at a time over the whole draw (a column of the vertex stream), so
+// type and format are chosen once per draw, not once per component of every vertex (the loader was a
+// third of the command thread's time, run cpprof 2026-12-24).
+struct Column {
+  const uint8_t* src;     // the attribute's bytes (direct) or index in the first vertex
+  uint32_t stride;        // vertex size in the stream
+  uint32_t type;          // 1 direct, 2 index8, 3 index16
+  uint32_t base, astride; // CP array
+  uint32_t count;
+};
+
+// f(vertex number, attribute bytes) for every vertex of the column.
+template <class F> inline void each(const Column& c, F&& f) {
+  const uint8_t* p = c.src;
+  if (c.type == 1) {
+    for (uint32_t v = 0; v < c.count; ++v, p += c.stride) f(v, p);
+    return;
   }
-  uint32_t idx = a.type == 2 ? p[0] : be16(p);
-  p += a.type == 2 ? 1 : 2;
-  uint32_t addr = g.cp[0xA0 + a.array] + idx * (g.cp[0xB0 + a.array] & 0xFF);
-  return gx::hooks().mem(addr & 0x1FFFFFFF);
+  const auto mem = gx::hooks().mem;
+  if (c.type == 2)
+    for (uint32_t v = 0; v < c.count; ++v, p += c.stride) f(v, mem((c.base + p[0] * c.astride) & 0x1FFFFFFF));
+  else
+    for (uint32_t v = 0; v < c.count; ++v, p += c.stride) f(v, mem((c.base + be16(p) * c.astride) & 0x1FFFFFFF));
+}
+
+// N floats per vertex, to `dst` of the first vertex and one HostVertex further each time.
+template <uint32_t Fmt, uint32_t N> void floats_as(const Column& c, float* dst, float scale) {
+  constexpr uint32_t cs = Fmt < 2 ? 1 : Fmt < 4 ? 2 : Fmt == 4 ? 4 : 0;
+  each(c, [&](uint32_t v, const uint8_t* s) {
+    float* o = dst + size_t(v) * (sizeof(HostVertex) / 4);
+    comp<Fmt>(o, s, scale);
+    if constexpr (N > 1) comp<Fmt>(o + 1, s + cs, scale);
+    if constexpr (N > 2) comp<Fmt>(o + 2, s + 2 * cs, scale);
+  });
+}
+
+template <uint32_t N> void floats(const Column& c, uint32_t fmt, float* dst, float scale) {
+  switch (fmt) {
+    case 0: return floats_as<0, N>(c, dst, scale);
+    case 1: return floats_as<1, N>(c, dst, scale);
+    case 2: return floats_as<2, N>(c, dst, scale);
+    case 3: return floats_as<3, N>(c, dst, scale);
+    case 4: return floats_as<4, N>(c, dst, scale);
+    default: return floats_as<5, N>(c, dst, scale);
+  }
 }
 }  // namespace
 
@@ -103,50 +135,60 @@ uint32_t load_vertices(const gx::Draw& d, std::vector<HostVertex>& out) {
   for (uint32_t i = 0; i < 8; ++i)
     if (tex[i].type) flags |= kHasTex0 << i;
 
-  size_t base = out.size();
-  out.resize(base + d.count);
+  HostVertex blank;
+  std::memset(&blank, 0, sizeof blank);
+  blank.col0 = blank.col1 = 0xFFFFFFFFu;
+  blank.mtx[0] = blank.mtx[1] = 0xFFFFFFFFu;
+  blank.mtx[2] = 0xFF;
+  const size_t base = out.size();
+  out.insert(out.end(), d.count, blank);
+  if (!d.count) return flags;
+  HostVertex* const o = out.data() + base;
+
+  const uint32_t stride = gx::vertex_layout(d.vat).size;
   const uint8_t* p = d.data;
-  for (uint32_t v = 0; v < d.count; ++v) {
-    HostVertex& o = out[base + v];
-    std::memset(&o, 0, sizeof o);
-    o.col0 = o.col1 = 0xFFFFFFFFu;
-    uint8_t mi[9];
-    for (uint32_t i = 0; i < 9; ++i) mi[i] = ((lo >> i) & 1) ? *p++ : 0xFF;
-    o.mtx[0] = mi[0] | mi[1] << 8 | mi[2] << 16 | uint32_t(mi[3]) << 24;
-    o.mtx[1] = mi[4] | mi[5] << 8 | mi[6] << 16 | uint32_t(mi[7]) << 24;
-    o.mtx[2] = mi[8];
-    if (pos.type) {
-      uint32_t cs = kCompSize[pfmt];
-      const uint8_t* s = fetch(g, p, pos, pcnt * cs);
-      for (uint32_t k = 0; k < pcnt; ++k) o.pos[k] = comp(s + k * cs, pfmt, pscale);
+  auto column = [&](const Attr& a, uint32_t direct_size) {  // the next attribute in the stream
+    Column c{p, stride, a.type, g.cp[0xA0 + a.array], g.cp[0xB0 + a.array] & 0xFF, d.count};
+    p += a.type == 1 ? direct_size : a.type == 2 ? 1 : 2;
+    return c;
+  };
+  for (uint32_t i = 0; i < 9; ++i) {  // matrix indices, a byte each
+    if (!((lo >> i) & 1)) continue;
+    const uint32_t shift = 8 * (i & 3), keep = ~(0xFFu << shift);
+    const uint8_t* s = p++;
+    for (uint32_t v = 0; v < d.count; ++v, s += stride) o[v].mtx[i / 4] = (o[v].mtx[i / 4] & keep) | uint32_t(*s) << shift;
+  }
+  if (pos.type) {
+    const Column c = column(pos, pcnt * kCompSize[pfmt]);
+    if (pcnt == 3) floats<3>(c, pfmt, o->pos, pscale);
+    else floats<2>(c, pfmt, o->pos, pscale);
+  }
+  if (nrm.type) {
+    const uint32_t one = 3 * kCompSize[nfmt];
+    float* const dst[3] = {o->nrm, o->bin, o->tan};
+    if (nbt && idx3 && nrm.type >= 2) {
+      for (float* t : dst) floats<3>(column(nrm, one), nfmt, t, nscale);
+    } else {
+      const Column c = column(nrm, nbt ? 3 * one : one);
+      floats<3>(c, nfmt, dst[0], nscale);
+      for (uint32_t n = 1; nbt && n < 3; ++n)
+        each(c, [&](uint32_t v, const uint8_t* s) {
+          Column at{s + n * one, 0, 1, 0, 0, 1};
+          floats<3>(at, nfmt, dst[n] + size_t(v) * (sizeof(HostVertex) / 4), nscale);
+        });
     }
-    if (nrm.type) {
-      uint32_t cs = kCompSize[nfmt], one = 3 * cs;
-      float* dst[3] = {o.nrm, o.bin, o.tan};
-      if (nbt && idx3 && nrm.type >= 2) {
-        for (uint32_t n = 0; n < 3; ++n) {
-          const uint8_t* s = fetch(g, p, nrm, one);
-          for (uint32_t k = 0; k < 3; ++k) dst[n][k] = comp(s + k * cs, nfmt, nscale);
-        }
-      } else {
-        const uint8_t* s = fetch(g, p, nrm, nbt ? 3 * one : one);
-        for (uint32_t n = 0; n < (nbt ? 3u : 1u); ++n)
-          for (uint32_t k = 0; k < 3; ++k) dst[n][k] = comp(s + n * one + k * cs, nfmt, nscale);
-      }
-    }
-    for (uint32_t c = 0; c < 2; ++c) {
-      if (!col[c].type) continue;
-      const uint8_t* s = fetch(g, p, col[c], kColSize[cfmt[c]]);
-      (c ? o.col1 : o.col0) = color(s, cfmt[c]);
-    }
-    for (uint32_t i = 0; i < 8; ++i) {
-      if (!tex[i].type) continue;
-      uint32_t cs = kCompSize[tfmt[i]], n = tst[i] ? 2 : 1;
-      float scale = tfmt[i] == 4 ? 1.0f : 1.0f / float(1u << tshift[i]);
-      const uint8_t* s = fetch(g, p, tex[i], n * cs);
-      o.tc[2 * i] = comp(s, tfmt[i], scale);
-      if (n == 2) o.tc[2 * i + 1] = comp(s + cs, tfmt[i], scale);
-    }
+  }
+  for (uint32_t k = 0; k < 2; ++k) {
+    if (!col[k].type) continue;
+    each(column(col[k], kColSize[cfmt[k]]),
+         [&](uint32_t v, const uint8_t* s) { (k ? o[v].col1 : o[v].col0) = color(s, cfmt[k]); });
+  }
+  for (uint32_t i = 0; i < 8; ++i) {
+    if (!tex[i].type) continue;
+    const Column c = column(tex[i], (tst[i] ? 2 : 1) * kCompSize[tfmt[i]]);
+    const float scale = tfmt[i] == 4 ? 1.0f : 1.0f / float(1u << tshift[i]);
+    if (tst[i]) floats<2>(c, tfmt[i], o->tc + 2 * i, scale);
+    else floats<1>(c, tfmt[i], o->tc + 2 * i, scale);
   }
   return flags;
 }

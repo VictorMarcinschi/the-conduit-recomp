@@ -135,7 +135,8 @@ target_include_directories(wrc_runtime PUBLIC runtime)
 # converting the EFB copy to YUYV, run perf1): renderer, GX parser, presenting, PNG.
 set(WRC_HOT_SOURCES runtime/audio/ax_hle.cpp runtime/gx/gx_core.cpp runtime/gx/present.cpp runtime/gx/command_processor.cpp
     runtime/core/png.cpp ${WRC_GPU_SOURCES})
-set_source_files_properties(${WRC_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2")
+# /Ob2: RelWithDebInfo passes /Ob1, which inlines only functions marked inline.
+set_source_files_properties(${WRC_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2;/Ob2")
 target_link_libraries(wrc_runtime PUBLIC xinput ole32)
 target_compile_definitions(wrc_runtime PUBLIC WRC_TRACE_ENTRY=$<BOOL:${WRC_TRACE_ENTRY}> WRC_DEV_CHECKS=$<BOOL:${WRC_DEV_CHECKS}>
                                               WRC_HAVE_VULKAN=$<BOOL:${Vulkan_FOUND}>)

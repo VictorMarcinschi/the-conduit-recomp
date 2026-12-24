@@ -629,3 +629,30 @@ a copy of a disc file); recreate it with a 3-byte edit "OFF" -> "ON " of that li
   it is the start path, not the renderer. For any level, `userdata/overlay/levelselect/` sets
   `LEVEL_SELECT ON` and `LOAD_TO_START_LEVEL OFF` (same file size): the main menu then has
   "Debug Level Select".
+
+## The command thread's vertex loader, and what limits the 04_01 lobby (2026-12-24)
+
+After a player report (RTX 5080, 4K, ray tracing off: median 57.8 fps in levels, lowest 5 s 48.1).
+Profile of the command thread in the 04_01 lobby, 4K / 60, ray tracing off (run cpprof,
+`WRC_PROFILE_THREAD=cp`): 34 % in `load_vertices` (with `comp` and `fetch` as real calls), 7.6 % in
+`build_indices`, about 12 % in the Vulkan driver.
+
+- The Release preset is RelWithDebInfo, i.e. `/Ob1`: only functions marked `inline` are inlined.
+  The hot sources now have `/Ob2`. The guest code and the other runtime sources still have `/Ob1`.
+- The loader decodes one attribute at a time over the whole draw, type and format chosen once;
+  `build_indices` sizes its array once. 28.2 -> 9.1 ns per vertex; 200,000 random format / data
+  cases (3.9 million vertices) byte-identical to the old loader; replay of a lobby frame has the
+  same picture hashes at 1x, 4K, and 4K with all four ray-traced effects.
+
+In the game: vertices 0.17 -> 0.06 ms per copy, record 0.10 -> 0.06. **The lobby's frame rate did
+not change measurably** (one core group, alternating builds, last three 5-second windows of two
+runs each: old 49.6, new 51.5 fps on average; windows 47.5-52.4 and 47.9-56.5). The game thread is
+the limit there: its profile (run gameprof) has no idle time, neither the frame limiter nor a wait
+for the GPU. Largest parts, inclusive: interrupt delivery at safe points 31 % (guest handlers
+included; the decrementer handler alone 15 %), gather-pipe writes 10 %, and many small float / psq helpers that are not
+inlined. That is the next thing to work on for this scene.
+
+Ray tracing (AO + bounce + shadows) on or off made no difference there either (runs zoomrt0 / 1:
+44.9-47.6 off, 45.1-51.4 on). It is off by default since 2026-12-24 for the sake of slower GPUs
+(not measured). Runs of one build differ by 10 fps and more on the test PC (two core groups): pin
+the run to one group for A/Bs, and leave `WRC_WAIT_PROBE` off.

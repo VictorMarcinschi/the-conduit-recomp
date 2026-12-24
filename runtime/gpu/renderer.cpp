@@ -872,39 +872,60 @@ VkPipeline pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf = f
 // ---- draws -------------------------------------------------------------------------------------
 void build_indices(uint8_t prim, uint32_t base, uint32_t n, uint32_t& topo) {
   auto& I = v.indices;
-  I.clear();
+  auto room = [&](size_t count) {  // sized once per draw, then written in place
+    I.resize(count);
+    return I.data();
+  };
+  topo = prim < 0xA8 ? 0 : prim == 0xA8 || prim == 0xB0 ? 1 : 2;
   switch (prim) {
-    case 0x80: case 0x88:  // quads
-      topo = 0;
-      for (uint32_t i = 0; i + 3 < n; i += 4) I.insert(I.end(), {base + i, base + i + 1, base + i + 2, base + i, base + i + 2, base + i + 3});
-      break;
-    case 0x90:
-      topo = 0;
-      for (uint32_t i = 0; i + 2 < n; i += 3) I.insert(I.end(), {base + i, base + i + 1, base + i + 2});
-      break;
-    case 0x98:  // strip: keep the winding of the first triangle
-      topo = 0;
-      for (uint32_t i = 0; i + 2 < n; ++i) {
-        if (i & 1) I.insert(I.end(), {base + i + 1, base + i, base + i + 2});
-        else I.insert(I.end(), {base + i, base + i + 1, base + i + 2});
+    case 0x80: case 0x88: {  // quads
+      uint32_t* o = room(size_t(n / 4) * 6);
+      for (uint32_t i = 0; i + 3 < n; i += 4, o += 6) {
+        const uint32_t a = base + i;
+        o[0] = a; o[1] = a + 1; o[2] = a + 2; o[3] = a; o[4] = a + 2; o[5] = a + 3;
       }
       break;
-    case 0xA0:
-      topo = 0;
-      for (uint32_t i = 1; i + 1 < n; ++i) I.insert(I.end(), {base, base + i, base + i + 1});
+    }
+    case 0x90: {
+      const uint32_t m = n / 3 * 3;
+      uint32_t* o = room(m);
+      for (uint32_t i = 0; i < m; ++i) o[i] = base + i;
       break;
-    case 0xA8:
-      topo = 1;
-      for (uint32_t i = 0; i + 1 < n; i += 2) I.insert(I.end(), {base + i, base + i + 1});
+    }
+    case 0x98: {  // strip: keep the winding of the first triangle
+      uint32_t* o = room(n > 2 ? size_t(n - 2) * 3 : 0);
+      for (uint32_t i = 0; i + 2 < n; ++i, o += 3) {
+        o[0] = base + i + (i & 1);
+        o[1] = base + i + 1 - (i & 1);
+        o[2] = base + i + 2;
+      }
       break;
-    case 0xB0:
-      topo = 1;
-      for (uint32_t i = 0; i + 1 < n; ++i) I.insert(I.end(), {base + i, base + i + 1});
+    }
+    case 0xA0: {
+      uint32_t* o = room(n > 2 ? size_t(n - 2) * 3 : 0);
+      for (uint32_t i = 1; i + 1 < n; ++i, o += 3) {
+        o[0] = base; o[1] = base + i; o[2] = base + i + 1;
+      }
       break;
-    default:
-      topo = 2;
-      for (uint32_t i = 0; i < n; ++i) I.push_back(base + i);
+    }
+    case 0xA8: {
+      const uint32_t m = n / 2 * 2;
+      uint32_t* o = room(m);
+      for (uint32_t i = 0; i < m; ++i) o[i] = base + i;
       break;
+    }
+    case 0xB0: {
+      uint32_t* o = room(n > 1 ? size_t(n - 1) * 2 : 0);
+      for (uint32_t i = 0; i + 1 < n; ++i, o += 2) {
+        o[0] = base + i; o[1] = base + i + 1;
+      }
+      break;
+    }
+    default: {
+      uint32_t* o = room(n);
+      for (uint32_t i = 0; i < n; ++i) o[i] = base + i;
+      break;
+    }
   }
 }
 
