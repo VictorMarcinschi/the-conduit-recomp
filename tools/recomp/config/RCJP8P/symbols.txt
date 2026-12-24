@@ -69,6 +69,9 @@ StratCamera                   0x00000268
 AssForceCameraUpdate          0x800826F8
 CameraStratTable              0x80624A78
 CameraUpdate                  0x8002D664
+# view angle (vertical, radians) in the camera object: written by ass_SetFOV (0x80089E20), read
+# by ass_GetFOV (0x80089DC8) and the projection setup
+CameraFov                     0x0000011C
 # Frame rate (docs/PERFORMANCE.md "60 fps"): the engine's frame-rate setting (.sdata word, 30 on
 # the disc; 20 / 30 / 60 accepted), its init (FUN_8005F398 sets the limiter target and int fps
 # from it, FUN_8005F45C the retraces per frame 3 / 2 / 1, FUN_800610BC the first time step), the

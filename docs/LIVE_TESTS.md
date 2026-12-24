@@ -244,6 +244,11 @@ what to test, where, which switch, what result means what, status.
   (`WRC_MOUSE_SENS=0.5` / `2`), left click fires, Esc opens the pause menu with a cursor,
   Alt-Tab releases the mouse, clicking back captures again.
 
+## Aiming while zoomed (2026-12-24, to confirm live)
+- Any windowed run, right mouse to zoom: a mouse move should cover the same distance on the screen
+  as unzoomed, with every weapon that zooms, and be normal again on leaving the zoom. Mouse and
+  controller stick. `WRC_AIM_ZOOM_SCALE=0` = the old speed, to compare.
+
 ## Display options: resolution, fullscreen, 60 fps (2026-11-11, opt-in, to confirm live)
 All off by default. Set the variables in the shell, then `tools\boot_visible.ps1 -Seconds 600`.
 Best with other GPU-heavy programs closed.

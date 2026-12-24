@@ -18,7 +18,7 @@ extern const uint32_t GameLevelLoaded, GamePausedFlag;  // input layer: menu / g
 // Direct mouse aim (docs/INPUT.md): strat native, controller lookup, player strat offsets.
 extern const uint32_t AssWiiGetPointerPos, WiiControllerForIndex, WiiControllerManager, StratBodyYaw, StratPitch,
     StratCamera,
-    AssForceCameraUpdate, CameraStratTable, CameraUpdate;
+    AssForceCameraUpdate, CameraStratTable, CameraUpdate, CameraFov;
 // Frame rate (runtime/os/frame_rate.cpp).
 extern const uint32_t EngineFrameRate, EngineFrameRateInit, EngineFrameUpdate, GameFrameDt, GameClock;
 // Use prompts (runtime/input/input.cpp): strat native table, HUD instruction text natives and their table entries.

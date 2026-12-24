@@ -681,6 +681,29 @@ void write_pitch(CPU& c, uint32_t strat) {
   }
   for (uint32_t off : {0x00u, 0xB0u, 0xE0u}) wr32(c, cam + sym::StratPitch + off, std::bit_cast<uint32_t>(g_aim_pitch));
 }
+// The view's vertical angle in radians, as the engine keeps it (what the strat natives ass_SetFOV /
+// ass_GetFOV write and read): first camera strat -> camera object -> float. 0 without a camera.
+float camera_fov(CPU& c) {
+  auto mem1 = [](uint32_t p) { return p >= 0x80000000u && p < 0x81800000u - 0x400u && !(p & 3); };
+  const uint32_t cs = rd32(c, sym::CameraStratTable);
+  if (!mem1(cs)) return 0;
+  const uint32_t cam = rd32(c, cs + 0x304);
+  return mem1(cam) ? std::bit_cast<float>(rd32(c, cam + sym::CameraFov)) : 0;
+}
+float g_aim_yaw_written = 0;  // for WRC_AIM_LOG
+// Zoomed in (scope), the turn per count shrinks with the view, so that a mouse move covers the same
+// distance on the screen at every zoom: tan(fov / 2) against the unzoomed view's, 600 engine units
+// (52.7 degrees). The rifle's scope is 11.7 degrees: without this the picture moved 4.8 times as
+// fast. Never above 1. WRC_AIM_ZOOM_SCALE=0: the same angle per count at every zoom, as before.
+float zoom_scale(float fov) {
+  static const bool on = [] {
+    const char* e = std::getenv("WRC_AIM_ZOOM_SCALE");
+    return !e || *e != '0';
+  }();
+  if (!on || !(fov > 0.01f)) return 1.0f;  // no camera (or NaN)
+  constexpr float kUnzoomed = 600.0f * 6.2831853f / 4096.0f;
+  return std::fmin(1.0f, std::tan(fov * 0.5f) / std::tan(kUnzoomed * 0.5f));
+}
 }  // namespace
 
 void input_set_yaw_override(float yaw) { g_yaw_override = yaw; }
@@ -701,11 +724,17 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
   // real duration, scripted counts.
   g_aim_cx += float(g_dx.exchange(0)) + (g_aim_stick_x + g_script_mx * 100.0f) * dt;
   g_aim_cy += float(g_dy.exchange(0)) + (g_aim_stick_y + g_script_my * 100.0f) * dt;
-  static const bool aim_log = std::getenv("WRC_AIM_LOG") != nullptr;  // dev: each frame's turn
+  const float fov = camera_fov(c);
+  static const bool aim_log = std::getenv("WRC_AIM_LOG") != nullptr;  // dev: turn, view angle, drift
   if (aim_log) {
+    // "drift": what the script itself added to the body yaw since our last write.
+    static float last_fov = 0;
     static int n = 0;
-    if (++n <= 2000)
-      log_write(LogLevel::Info, "aim: dt %.2f ms, dx %.2f dy %.2f counts", dt * 1000.0f, g_aim_cx, g_aim_cy);
+    const float y = std::bit_cast<float>(rd32(c, strat + sym::StratBodyYaw));
+    if (++n <= 2000 || fov != last_fov || n % 30 == 0)
+      log_write(LogLevel::Info, "aim: dt %.2f ms, dx %.2f dy %.2f counts, fov %.4f, yaw %.2f drift %.3f", dt * 1000.0f, g_aim_cx,
+                g_aim_cy, fov, y, y - g_aim_yaw_written);
+    last_fov = fov;
   }
   if (strat != g_aim_strat) {  // a new player strat (level start, respawn): level view
     log_write(LogLevel::Info, "input: direct aim drives strat 0x%08X", strat);
@@ -713,12 +742,13 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
     g_aim_pitch = 0;
   }
   constexpr float kUnitsPerDeg = 4096.0f / 360.0f;
-  const float k = g_aim_deg_per_count * kUnitsPerDeg;
+  const float k = g_aim_deg_per_count * kUnitsPerDeg * zoom_scale(fov);
   float yaw = std::bit_cast<float>(rd32(c, strat + sym::StratBodyYaw)) + g_aim_cx * k;  // mouse right = yaw up
   if (const float o = g_yaw_override.load(); !std::isnan(o)) yaw = o;  // dev aim helper
   yaw = std::fmod(yaw, 4096.0f);
   if (yaw < 0) yaw += 4096.0f;
   wr32(c, strat + sym::StratBodyYaw, std::bit_cast<uint32_t>(yaw));
+  g_aim_yaw_written = yaw;
   static const float max_pitch = [] {
     const char* e = std::getenv("WRC_AIM_MAX_PITCH");
     return (e ? float(std::atof(e)) : 75.0f) * kUnitsPerDeg;

@@ -117,6 +117,12 @@ default for runs with real input devices. Headless runs keep the pointer model u
 - `WRC_MOUSE_SENS=<factor>` scales it; the base is `WRC_AIM_DEG` = 0.04 degrees per mouse count
   (about Source sensitivity 1.8). `WRC_AIM_MAX_PITCH` (default 75) limits looking up / down.
   The right stick turns at up to 80 degrees/s (yaw) and 48 degrees/s (pitch) in this mode.
+- **Zoom** (2026-12-24, player report "zoom aiming is too fast"): the turn per count (mouse and
+  stick) is scaled by tan(fov / 2) against the unzoomed view, so a mouse move covers the same
+  distance on the screen at every zoom. The view angle is a float in the camera object (+ 0x11C,
+  vertical, radians; `ass_SetFOV` / `ass_GetFOV`): 0.9204 unzoomed (600 engine units), 0.2045
+  through the scope in 03_01, where the picture used to move 4.8 times as fast. The frame rate
+  had no part in it (turns are per count). `WRC_AIM_ZOOM_SCALE=0`: as before.
 - How the game aims (found with a native-call trace and MEM1 diffs, runs aimtrace / aimdump /
   aimpitch2): the player is a strat (script object) running the engine's own script VM. Once per
   frame it calls the strat native `ass_WiiGetPointerPos` (0x800FB478, native table entry
@@ -148,7 +154,7 @@ default for runs with real input devices. Headless runs keep the pointer model u
   of motion, the turn speed alternated, and the weapon's sway trembled while turning (seen in a
   recording). Run smoothaim: per-frame turn = 300.0 counts/s, spread 0.2, where the poll path gave
   3 / 6 / 9 / 12 counts per frame. Pad script `mx` / `my` are now a steady rate like a mouse.
-  `WRC_AIM_LOG=1` logs each frame's turn. Live check: smooth, visible run livesmooth in 04_01,
+  `WRC_AIM_LOG=1` logs each frame's turn and view angle. Live check: smooth, visible run livesmooth in 04_01,
   fullscreen, 60 fps.) Counts no strat takes for 0.2 s (cutscene, death)
   are dropped. Pitch is kept across pause and reset to level when a new player strat appears
   (level start, respawn) or the game returns to the front-end.
@@ -156,7 +162,7 @@ default for runs with real input devices. Headless runs keep the pointer model u
   wrap, look up 35.6 degrees and down 31.6 degrees, pitch kept through pause / resume, clamp at
   the limit, crosshair at (320, 224) in every shot; without `WRC_DIRECT_AIM` the pointer turning
   is the same as before (run defaultaim). Not yet checked: shots hitting the crosshair at a
-  steep pitch, target lock (Z), the scope zoom (no FOV scaling of the sensitivity yet),
+  steep pitch, target lock (Z),
   vehicles / turrets if the game has strats that read the pointer differently.
 
 ## Pad script (headless / automated runs)

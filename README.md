@@ -202,6 +202,7 @@ build\release\conduit.exe
 | `WRC_RT_REFL=1` | Ray-traced reflections (experimental, off by default; F9 toggles, F5 shows what reflects). `WRC_MATERIALS=<file>` overrides materials per texture hash |
 | `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |
+| `WRC_AIM_ZOOM_SCALE=0` | Same turn per mouse count when zoomed in (default: scaled down with the view) |
 | `WRC_KEEP_BODIES=0\|1` | Dead enemies stay where they fell until the next level loads (default on in a window) |
 | `WRC_FRAME_DEFER=0\|1` | The renderer records the next frame while the GPU finishes the last one (default on in a window) |
 | `WRC_PRESENT_AT_COPY=0\|1` | Each frame is shown when it is made instead of at the next video retrace (default on in a window) |
