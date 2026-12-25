@@ -347,3 +347,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   specialised per material in the background (`WRC_SHADER_SPEC`, a PC default since live run visspec2, "Good"; `=0` off,
   launcher setting, setup `-PcOff shaders`). `WRC_GPU_PROFILE=1`
   times each kind of pass in `gxreplay --bench`.
+- 2026-12-25: **Input after a long pause fixed** (docs/INPUT.md "After a long pause"): WPAD disconnected the
+  virtual remote after 5 minutes without a change; its sleep timer is now 0, and a button press reconnects a dropped
+  remote. Checked headless (310 s idle); not seen live.

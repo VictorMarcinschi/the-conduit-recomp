@@ -46,6 +46,9 @@ WPADChannelBlocks             0x80672270
 WPADDecryptExtension          0x801A9528
 WPADExtAddTable               0x00000974
 WPADExtXorTable               0x0000097C
+# WPAD's auto sleep time in minutes (byte, r13 - 3690): WPADInit (0x8019CAA4) sets 5, 0 = never. Read by
+# 0x8019BCA0, which disconnects a remote whose data has not changed for that long
+WPADAutoSleepMinutes          0x807513F6
 # game state for the input layer (found by memory diffs, docs/INPUT.md): word, 0 in the
 # front-end and non-zero from the moment a level starts loading; byte, 1 while the pause menu is up
 GameLevelLoaded               0x80624A90

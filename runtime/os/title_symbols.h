@@ -14,6 +14,7 @@ extern const uint32_t RunQueue, RunQueueBits, RunQueueHint, Reschedule, SwitchTh
 extern const uint32_t DBInit, OSExceptionInit, __OSDispatchInterrupt, __OSInterruptInit, __OSSetInterruptHandler, __OSUnmaskInterrupts,
     DecrementerExceptionCallback, __OSInitAlarm, OSCreateAlarm, OSSetAlarm, __AIClockInit;
 extern const uint32_t WPADChannelBlocks, WPADDecryptExtension, WPADExtAddTable, WPADExtXorTable;
+extern const uint32_t WPADAutoSleepMinutes;
 extern const uint32_t GameLevelLoaded, GamePausedFlag;  // input layer: menu / gameplay bindings
 // Direct mouse aim (docs/INPUT.md): strat native, controller lookup, player strat offsets.
 extern const uint32_t AssWiiGetPointerPos, WiiControllerForIndex, WiiControllerManager, StratBodyYaw, StratPitch,

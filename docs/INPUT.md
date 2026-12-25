@@ -54,6 +54,21 @@ flipped when 01_02 streamed in and left the menu bindings on, live run liveaim.)
 of Esc and pad B is fixed when the key goes down (pausing flips the mode while Esc is held).
 Headless runs log the mode too (`input: gameplay mode` / `menu mode`).
 
+## After a long pause: the remote went to sleep (2026-12-25)
+
+Left in the pause menu for some minutes, the game took no input any more (live run visspec1). WPAD saves a
+real remote's batteries: when its data has not changed for `WPADAutoSleepMinutes` (byte 0x807513F6, set
+to 5 by WPADInit, 0 = never), 0x8019BCA0 disconnects it. A keyboard and mouse at rest send exactly the same
+report every time. Run idletrace: last button at 42.4 s, HCI Disconnect at 343.4 s with 0x8019BDEC in its
+call chain, script presses at 365-371 s never seen. The PC devices were polled by the remote's own tick,
+so without a remote nothing could wake it.
+
+runtime/ios/bluetooth.cpp now sets the time to 0 when the remote connects (only if it reads 5), and after
+any disconnect by the host keeps polling the devices: a button press pages the host again, as on a
+real remote. `WRC_REMOTE_SLEEP=<minutes>` (dev) sets another time, to check the reconnection.
+Headless: idlelong, 310 s paused without input, no disconnect, the menu then took every press; idlereconn (1 minute):
+disconnected at 103.5 s, the press at 115.3 s reconnected the remote and closed the menu 0.4 s later.
+
 ## E: interact and ammo crates (2026-11-11, OPEN: E does not open crates yet)
 
 The Wii game asks for A at ammo crates ("<JUMP> to get Human ammunition", gametext
