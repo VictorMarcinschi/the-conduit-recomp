@@ -1,5 +1,5 @@
 <#
-Setup of The Conduit for Windows (Wii, PAL, RCJP8P): from your own extracted game files to a playable game,
+Setup of The Conduit for Windows (Wii, PAL RCJP8P or USA RCJE8P): from your own extracted game files to a playable game,
 all built on this PC (docs/PACKAGING.md). Nothing from the disc is part of this project: the setup checks your
 files, recompiles the game's code and builds the executable locally. It never decrypts and holds no keys: you
 extract the game's DATA partition yourself (Dolphin / DolphinTool, see INSTALL.txt).
@@ -311,12 +311,16 @@ public static class WrcSetup {
 }
 '@
 
-# --- the expected game files: tools\recomp\config\RCJP8P\extract_sha1.txt ("<sha1> <size> <path>", hashes only) ---
-$expect = foreach ($line in Get-Content -LiteralPath $HashList) {
-    if ($line -match '^\s*#' -or -not $line.Trim()) { continue }
-    $w = $line -split '\s+', 3
-    [pscustomobject]@{ sha = $w[0].ToUpperInvariant(); size = [int64]$w[1]; path = $w[2].Trim() }
+# --- the expected game files: tools\recomp\config\<game ID>\extract_sha1.txt ("<sha1> <size> <path>", hashes only) ---
+# The USA disc (RCJE8P) has the same main.dol as the European one; CDGame.txt, boot.bin and fst.bin differ.
+function Read-HashList([string]$file) {
+    foreach ($line in Get-Content -LiteralPath $file) {
+        if ($line -match '^\s*#' -or -not $line.Trim()) { continue }
+        $w = $line -split '\s+', 3
+        [pscustomobject]@{ sha = $w[0].ToUpperInvariant(); size = [int64]$w[1]; path = $w[2].Trim() }
+    }
 }
+$expect = @(Read-HashList $HashList)
 $expBytes = [int64](($expect | Measure-Object size -Sum).Sum)
 $dolExp = $expect | Where-Object { $_.path -eq 'sys/main.dol' } | Select-Object -First 1
 
@@ -373,7 +377,7 @@ Say '  6  icon, play.cmd and shortcuts                (seconds)'
 Say ''
 Say 'Before you start, have ready:'
 Say '  - Visual Studio 2022 or newer with the C++ workload, Clang and CMake tools; the Vulkan SDK'
-Say '  - the DATA partition of your own The Conduit disc (PAL, RCJP8P), extracted with Dolphin / DolphinTool'
+Say '  - the DATA partition of your own The Conduit disc (PAL RCJP8P or USA RCJE8P), extracted with Dolphin / DolphinTool'
 Record 'install' 'title' $TitleId
 Record 'install' 'root' $Repo
 $ver = Join-Path $Repo 'VERSION.txt'
@@ -458,7 +462,7 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $recomp)) { Fail "the recompiler was not built ($recomp)" }
 Say 'recompiler ready'
 
-Step 3 'Your game files' 'Your extracted DATA partition: every file is checked against the PAL disc (RCJP8P) by size and SHA-1.'
+Step 3 'Your game files' 'Your extracted DATA partition: every file is checked before anything is built.'
 $src = $null
 if (-not $GameFolder) {
     $src = Find-GameRoot $Extracted
@@ -477,7 +481,13 @@ if ($GameFolder) {
     $copyNeeded = -not $InPlace -and -not ($src.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase))
 }
 $id = Test-GameId $src
-if ($id -ne $TitleId) { Fail-Input "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId). Only the European disc is supported (other versions have different code)." }
+$usa = $id -eq 'RCJE8P'
+if ($usa) {
+    Say 'USA disc (RCJE8P): same program as the European disc'
+    $expect = @(Read-HashList (Join-Path $Repo 'tools\recomp\config\RCJE8P\extract_sha1.txt'))
+    $expBytes = [int64](($expect | Measure-Object size -Sum).Sum)
+}
+elseif ($id -ne $TitleId) { Fail-Input "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId) or USA (RCJE8P). Other versions are not supported." }
 if ($copyNeeded) {
     $target = Join-Path $Extracted 'DATA'
     Record 'items' 'game' (Rel $Extracted)  # (recorded before the copy: a stopped copy leaves part of it)
@@ -487,7 +497,8 @@ if ($copyNeeded) {
         $from = Join-Path $src $e.path
         $to = Join-Path $target $e.path
         if (-not (Test-Path -LiteralPath $from)) { Fail-Input "a game file is missing in ${src}: $($e.path). Extract the DATA partition again (the whole partition)." }
-        if (-not (Test-Path -LiteralPath $to) -or (Get-Item -LiteralPath $to).Length -ne $e.size) {
+        # (sys\ is always copied: boot.bin and fst.bin have the same size on the European and the USA disc)
+        if ($e.path -like 'sys/*' -or -not (Test-Path -LiteralPath $to) -or (Get-Item -LiteralPath $to).Length -ne $e.size) {
             New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
             Copy-Item -LiteralPath $from -Destination $to -Force
             $n++
@@ -531,7 +542,7 @@ if ((Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFi
         Progress $done $expBytes
     }
     if ($bad.Count) {
-        Fail-Input ("{0} of the {1} game files in {2} do not match the PAL disc (RCJP8P):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
+        Fail-Input ("{0} of the {1} game files in {2} do not match the disc ($id):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
     }
     Set-Content -LiteralPath $stampFile -Value $stamp -Encoding UTF8
     Say "game files: all $(@($expect).Count) files verified ($([math]::Round($expBytes / 1GB, 2)) GB), SHA-1 of main.dol $($dolExp.sha.Substring(0, 8).ToLowerInvariant())... as expected"
@@ -574,7 +585,7 @@ else { Step 6 'Finishing' 'Your saves folder, play.cmd, and "The Conduit" shortc
 $User = Abs $UserDir
 New-Item -ItemType Directory -Force $User | Out-Null
 Record 'items' 'user' (Rel $User)
-Say "saves and settings: $User (the game's NAND: $User\nand\title\00010000\52434a50)"
+Say "saves and settings: $User (the game's NAND: $User\nand\title\00010000\$(if ($usa) { '52434a45' } else { '52434a50' }))"
 $runArgs = "--gamedata `"$game`" --user `"$User`""
 # the PC additions the user turned off, the ray-traced extras turned on (default: none, so the game's own PC defaults apply)
 $off = @{}

@@ -17,6 +17,8 @@ class DiscImage {
   const std::vector<uint8_t>& header() const { return header_; }  // boot.bin
   const std::vector<uint8_t>& tmd() const { return tmd_; }
   size_t file_count() const { return extents_.size(); }
+  // Region from the game ID's 4th letter: RCJE = USA (NTSC), RCJP = Europe (PAL).
+  bool usa() const { return header_.size() > 3 && header_[3] == 'E'; }
 
  private:
   struct Extent {

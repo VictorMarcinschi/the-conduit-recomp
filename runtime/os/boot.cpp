@@ -59,7 +59,8 @@ bool boot_environment(CPU& c, const BootOptions& o, std::string* err) {
   wr32(c, 0x8000003C, uint32_t(fst.size()));  // maximum FST size
   wr32(c, 0x800000C4, 0xFFFFFF00);    // user interrupt mask (WiiBrew typical)
   wr32(c, 0x800000C8, 0);             // OS interrupt mask
-  wr32(c, 0x800000CC, o.tv_format);   // TV format
+  const uint32_t tv_format = boot[3] == 'E' ? 0 : o.tv_format;  // USA disc: NTSC
+  wr32(c, 0x800000CC, tv_format);     // TV format
   wr32(c, 0x800000EC, 0x81800000);    // debugger monitor address (none: top of MEM1)
   wr32(c, 0x800000F0, 0x01800000);    // simulated memory size
   wr32(c, 0x800000F4, bi2_addr);      // bi2.bin copy
@@ -112,7 +113,7 @@ bool boot_environment(CPU& c, const BootOptions& o, std::string* err) {
   wr32(c, 0x80003198, 0x0F800000 >> 2);  // data partition offset; the >> 2 scaling is unverified
   wr8(c, 0x8000319C, 0x80);           // single-layer disc
   log_write(LogLevel::Info, "boot env: FST 0x%08X (%zu bytes), bi2 0x%08X, TV format %u", fst_addr, fst.size(),
-            bi2_addr, o.tv_format);
+            bi2_addr, tv_format);
   return true;
 }
 

@@ -2,10 +2,12 @@
 """Verify your own extracted game partition against the disc's own file table.
 
     python -I tools/disc/verify_extract.py gamedata/extracted [--manifest gamedata/analysis/manifest.json]
-                                           [--hashlist tools/recomp/config/RCJP8P/extract_sha1.txt]
+                                           [--hashlist <new list to write>]
 
-Checks: sys/boot.bin game ID is RCJP8P; sys/main.dol, apploader.img, bi2.bin, fst.bin present;
-every file listed in sys/fst.bin exists with the listed size; reports files not in the FST.
+Checks: sys/boot.bin game ID is RCJP8P or RCJE8P (USA); main.dol is the one the project's addresses
+belong to (both discs must have it); sys/main.dol, apploader.img, bi2.bin, fst.bin present;
+every file listed in sys/fst.bin exists with the listed size; every SHA-1 matches the known-good list of the
+disc's version (tools/recomp/config/<game ID>/extract_sha1.txt); reports files not in the FST.
 Classifies files by magic and extension, hashes everything (SHA-1).
 The hash list holds paths, sizes and SHA-1s only (no game bytes) and may be committed as the
 regression reference for other people's extractions of the same disc.
@@ -13,7 +15,9 @@ Facts: FST layout from YAGCD / WiiBrew (12-byte entries, Wii file offsets stored
 """
 import argparse, collections, hashlib, json, os, struct, sys
 
-EXPECT_ID = b"RCJP8P"
+EXPECT_IDS = (b"RCJP8P", b"RCJE8P")
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "recomp", "config")
+MAIN_DOL_SHA1 = "3f6d15538f7c3634efb350760ea837e0cb367ac0"  # RCJP8P (docs/DISCOVERY_RCJP8P.md)
 
 MAGICS = [
     (b"Yaz0", "Yaz0 (compressed)"),
@@ -129,8 +133,8 @@ def main():
     if problems:
         raise SystemExit("\n".join(problems))
     boot = open(os.path.join(sysd, "boot.bin"), "rb").read()
-    if boot[:6] != EXPECT_ID:
-        problems.append(f"boot.bin game ID {boot[:6]!r}, expected {EXPECT_ID!r}")
+    if boot[:6] not in EXPECT_IDS:
+        problems.append(f"boot.bin game ID {boot[:6]!r}, expected one of {EXPECT_IDS!r}")
     dol_off, fst_off, fst_size = struct.unpack_from(">III", boot, 0x420)
     fst = open(os.path.join(sysd, "fst.bin"), "rb").read()
     listed, ndirs = parse_fst(fst)
@@ -186,6 +190,17 @@ def main():
     if not a.no_hash:
         dol = next(e for e in entries if e["path"] == "sys/main.dol")
         summary["main_dol_sha1"] = dol["sha1"]
+        if dol["sha1"] != MAIN_DOL_SHA1:
+            problems.append(f"sys/main.dol is other code (SHA-1 {dol['sha1']}, expected {MAIN_DOL_SHA1}): "
+                            "the config's addresses do not apply to it")
+        known = os.path.join(CONFIG, boot[:6].decode("ascii", "replace"), "extract_sha1.txt")
+        if boot[:6] in EXPECT_IDS and os.path.isfile(known):
+            with open(known, encoding="utf-8") as f:
+                want = {w[2].strip(): w[0] for w in (ln.split(None, 2) for ln in f if ln.strip() and ln[0] != "#")}
+            have = {e["path"]: e["sha1"] for e in entries}
+            bad = sorted(p for p in want if p in have and have[p] != want[p])
+            summary["sha1_mismatch"] = len(bad)
+            problems += [f"different content {p} (SHA-1 {have[p]}, expected {want[p]})" for p in bad[:20]]
     print(json.dumps(summary, indent=2))
     if a.manifest:
         os.makedirs(os.path.dirname(os.path.abspath(a.manifest)), exist_ok=True)
@@ -194,7 +209,7 @@ def main():
     if a.hashlist and not a.no_hash:
         os.makedirs(os.path.dirname(os.path.abspath(a.hashlist)), exist_ok=True)
         with open(a.hashlist, "w", newline="\n") as o:
-            o.write("# RCJP8P extracted game partition: sha1  size  path (hashes only, no game data)\n")
+            o.write(f"# {boot[:6].decode('ascii', 'replace')} extracted game partition: sha1  size  path (hashes only, no game data)\n")
             for e in entries:
                 o.write(f"{e['sha1']}  {e['size']}  {e['path']}\n")
     sys.exit(1 if problems else 0)

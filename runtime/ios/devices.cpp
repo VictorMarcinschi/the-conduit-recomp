@@ -158,7 +158,8 @@ std::vector<uint8_t> bt_dinf() {
 }
 
 // SYSCONF as written by the system menu, with the settings the port uses (docs/BOOT_RCJP8P.md):
-// English, 16:9, EuRGB60, progressive, stereo, sensor bar below the screen.
+// English, 16:9, EuRGB60, progressive, stereo, sensor bar below the screen. The console's region
+// is the disc's.
 std::vector<uint8_t> make_sysconf() {
   enum T { BIG = 1, SMALL = 2, BYTE = 3, SHORT = 4, LONG = 5, LONGLONG = 6, BOOL = 7 };
   struct Item {
@@ -206,8 +207,8 @@ std::vector<uint8_t> make_sysconf() {
       {"NET.WCFG", LONG, be(0, 4)},  // WiiConnect24 off
       {"NET.WCPC", BOOL, {0}},
       {"DEV.BTM", BYTE, {0}},        // production boot mode
-      {"DEV.VIM", BYTE, {1}},        // PAL
-      {"DEV.CTC", BYTE, {2}},        // region code EUR (WiiBrew: JPN 0 ... CHN 11)
+      {"DEV.VIM", BYTE, {uint8_t(disc().usa() ? 0 : 1)}},  // NTSC / PAL
+      {"DEV.CTC", BYTE, {uint8_t(disc().usa() ? 1 : 2)}},  // region code USA / EUR (WiiBrew: JPN 0 ... CHN 11)
       {"DEV.DSM", BYTE, {0}},
       {"WWW.RST", BYTE, {0}},
   };
@@ -242,9 +243,9 @@ std::vector<uint8_t> make_sysconf() {
   return f;
 }
 
-void ensure_system_files() {
+void ensure_system_files(bool region_changed) {
   fs::path sc = nand_path("/shared2/sys/SYSCONF");
-  if (!fs::exists(sc)) {
+  if (region_changed || !fs::exists(sc)) {
     fs::create_directories(sc.parent_path());
     auto data = make_sysconf();
     FILE* f = _wfopen(sc.c_str(), L"wb");
@@ -390,7 +391,12 @@ class FsDevice : public Handle {
 };
 
 // ---- /dev/es (WiiBrew "/dev/es") ------------------------------------------------------------
-constexpr uint64_t kTitleId = 0x0001000052434A50ull;  // RCJP, from the partition TMD (docs/DISCOVERY)
+// 00010000-<first four letters of the disc's game ID>: RCJP = 52434A50 (as in the partition TMD,
+// docs/DISCOVERY), RCJE = 52434A45. Each region so has its own save folder.
+uint64_t title_id() {
+  const auto& h = disc().header();
+  return 0x0001000000000000ull | (uint32_t(h[0]) << 24) | (uint32_t(h[1]) << 16) | (uint32_t(h[2]) << 8) | h[3];
+}
 
 std::vector<uint8_t> slurp_file(const fs::path& p) {
   std::vector<uint8_t> b;
@@ -418,8 +424,8 @@ class Es : public Handle {
     auto in64 = [&](size_t i) { return (uint64_t(rd32(c, in[i].addr)) << 32) | rd32(c, in[i].addr + 4); };
     switch (cmd) {
       case 0x20:  // GetTitleId
-        wr32(c, io[0].addr, uint32_t(kTitleId >> 32));
-        wr32(c, io[0].addr + 4, uint32_t(kTitleId));
+        wr32(c, io[0].addr, uint32_t(title_id() >> 32));
+        wr32(c, io[0].addr + 4, uint32_t(title_id()));
         return kOk;
       case 0x1D: {  // GetDataDir(title id) -> "/title/%08x/%08x/data"
         uint64_t t = in64(0);
@@ -430,10 +436,10 @@ class Es : public Handle {
         return kOk;
       }
       case 0x12:  // GetNumTicketViews(title id)
-        wr32(c, io[0].addr, in64(0) == kTitleId ? 1 : 0);
+        wr32(c, io[0].addr, in64(0) == title_id() ? 1 : 0);
         return kOk;
       case 0x13:  // GetTicketViews(title id, count)
-        if (in64(0) == kTitleId && rd32(c, in[1].addr) >= 1) write_tikview(c, io[0].addr);
+        if (in64(0) == title_id() && rd32(c, in[1].addr) >= 1) write_tikview(c, io[0].addr);
         return kOk;
       case 0x1B:  // DiGetTicketView(ticket or empty): the disc's ticket
         write_tikview(c, io[0].addr);
@@ -456,11 +462,20 @@ class Es : public Handle {
 };
 
 // setting.txt (WiiBrew "/title/00000001/00000002/data/setting.txt"): KEY=value lines, 0x100
-// bytes, XOR with a key starting at 0x73B5DBFA rotated left by one bit per byte.
-void write_setting_txt() {
+// bytes, XOR with a key starting at 0x73B5DBFA rotated left by one bit per byte. The file follows the
+// disc's region; returns true when a file of the other region was replaced (one user folder used
+// with both discs).
+bool write_setting_txt() {
   fs::path p = nand_path("/title/00000001/00000002/data/setting.txt");
-  if (fs::exists(p)) return;
-  const char* text =
+  const char* text = disc().usa() ?
+      "AREA=USA\r\n"
+      "MODEL=RVL-001(USA)\r\n"
+      "DVD=0\r\n"
+      "MPCH=0x7FFE\r\n"
+      "CODE=LU\r\n"
+      "SERNO=000000000\r\n"
+      "VIDEO=NTSC\r\n"
+      "GAME=US\r\n" :
       "AREA=EUR\r\n"
       "MODEL=RVL-001(EUR)\r\n"
       "DVD=0\r\n"
@@ -476,6 +491,8 @@ void write_setting_txt() {
     ch ^= uint8_t(key);
     key = (key << 1) | (key >> 31);
   }
+  const bool existed = fs::exists(p);
+  if (existed && slurp_file(p) == b) return false;
   fs::create_directories(p.parent_path());
   FILE* f = _wfopen(p.c_str(), L"wb");
   if (f) {
@@ -483,6 +500,7 @@ void write_setting_txt() {
     std::fclose(f);
     log_write(LogLevel::Info, "NAND: wrote %s", p.string().c_str());
   }
+  return existed;
 }
 
 std::unique_ptr<Handle> open_nand_file(CPU&, const std::string& path, uint32_t mode, int32_t* err) {
@@ -508,8 +526,9 @@ void register_builtin_devices() {
   register_bluetooth();
   std::string err;
   if (!disc().open(disc_root(), &err)) fatal("disc: %s", err.c_str());
-  ensure_system_files();
-  write_setting_txt();
+  log_write(LogLevel::Info, "disc: game %.6s, %s", reinterpret_cast<const char*>(disc().header().data()),
+            disc().usa() ? "USA (NTSC)" : "Europe (PAL)");
+  ensure_system_files(write_setting_txt());
   register_device({"/dev/stm/immediate", true, [](CPU&, const std::string&, uint32_t, int32_t*) -> std::unique_ptr<Handle> {
                      return std::make_unique<StmImmediate>();
                    }});

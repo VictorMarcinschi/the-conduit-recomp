@@ -17,7 +17,7 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 | `tools/installer/make_package.ps1` | `package\The Conduit\` + `package\TheConduitRecomp-<version>-Windows-x64.zip` from `git archive HEAD`, refusal list, `TheConduit.exe` |
 | `tools/installer/INSTALL.txt` | the user's guide; moved to the package's top by make_package |
 | `tools/wizard/` | `wizard.cpp`, `wizard.rc`, `resource.h`, `setup.manifest` (comctl32 v6, per-monitor DPI v2, asInvoker), `CMakeLists.txt` (standalone project, target `conduit-setup`) |
-| `tools/recomp/config/RCJP8P/extract_sha1.txt` | what the user's files must be (357 files: SHA-1, size, path; hashes only). Already committed for `tools/disc/verify_extract.py` |
+| `tools/recomp/config/RCJP8P/extract_sha1.txt`, `RCJE8P/extract_sha1.txt` | what the user's files must be (357 files: SHA-1, size, path; hashes only). Already committed for `tools/disc/verify_extract.py` |
 
 ## The setup's steps (`setup.ps1`)
 
@@ -30,8 +30,9 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
    Without the SDK CMake would build the game *without* its renderer (`find_package(Vulkan)` is QUIET), so the
    engine stops here instead, and checks `build\release\shaders\gx_uber_vert.h` after step 5 as well.
 3. **Game files:** the folder that holds `sys\main.dol` (the folder given, `DATA\` below it, or any one folder
-   below it), `sys\boot.bin` must start with `RCJP8P`. `-GameFolder` copies `sys\` and `files\` into
-   `gamedata\extracted\DATA` (only the 357 listed files, resumable: files of the right size are skipped; not the
+   below it), `sys\boot.bin` must start with `RCJP8P`, or `RCJE8P` (USA, with its
+   own hash list: docs/USA_RCJE8P.md). `-GameFolder` copies `sys\` and `files\` into
+   `gamedata\extracted\DATA` (only the 357 listed files, resumable: files of the right size are skipped, except `sys\`; not the
    partition's ticket / TMD / certs); `-GameFolder -InPlace` reads them where they are; no argument uses
    `gamedata\extracted`. Then every file's size and SHA-1 against `extract_sha1.txt` (main.dol's SHA-1
    `3f6d1553...` among them; ~2.4 GB, progress in bytes). A stamp (`gamedata\setup_verified.txt`: folder, count,

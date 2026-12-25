@@ -332,3 +332,8 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   polls with interrupts off no longer redo the safe point (385,000 -> 4,000 per second), alarms already due skip the
   clock thread, float / psq helpers inline in guest.h, table dispatch. PowerPC tests 0 mismatches.
   Seen live (visgamethread, 4K / 60: median 59.9 fps, lowest 5 s 57.2, one audio underrun).
+- 2026-12-25: **USA version (RCJE8P) supported** (docs/USA_RCJE8P.md). Compared with a real USA disc: main.dol is
+  byte-identical, only `CDGame.txt` (PAL / REGION), boot.bin and fst.bin differ. Runtime takes title ID, TV format, SYSCONF
+  and setting.txt from the game ID; setup and `verify_extract.py` check every file against the disc's own hash list
+  (`config/RCJE8P/extract_sha1.txt`). Headless with the real files: setup, menus, profile save + reload, 03_01 played at
+  30 fps. Seen live (visusa1, 4K / 60 fullscreen, 4 minutes: movies, new profile, mission 1): "Good".
