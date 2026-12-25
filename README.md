@@ -206,7 +206,7 @@ build\release\conduit.exe
 | `WRC_KEEP_BODIES=0\|1` | Dead enemies stay where they fell until the next level loads (default on in a window) |
 | `WRC_FRAME_DEFER=0\|1` | The renderer records the next frame while the GPU finishes the last one (default on in a window) |
 | `WRC_PRESENT_AT_COPY=0\|1` | Each frame is shown when it is made instead of at the next video retrace (default on in a window) |
-| `WRC_PRELOAD=1` | Keeps the level's files in RAM (about 0.4-0.7 GB), so the drive is not read while you play (off by default) |
+| `WRC_PRELOAD=0\|1` | Keeps the level's files in RAM (about 0.4-0.7 GB), so the drive is not read while you play (default on in a window) |
 
 Developer runs (headless, bounded, scripted input, screenshots, captures):
 `tools\boot_headless.ps1` and `tools\boot_visible.ps1`, documented in [docs/RUNTIME.md](docs/RUNTIME.md)

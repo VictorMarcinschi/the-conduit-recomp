@@ -5,9 +5,9 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
-- **Level files in RAM** (`WRC_PRELOAD=1`, 2026-12-25): play through a change of level and of chapter;
-  sounds, loading and level changes as before? The log's `disc preload:` lines show what was loaded.
-  If it is right: make it a PC default (launcher/main.cpp `apply_pc_defaults`).
+- **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
+  a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines
+  show what was loaded. `WRC_PRELOAD=0` turns it off.
 
 - **RecompLauncher by hand** (2026-12-23, docs/PACKAGING.md "RecompLauncher"). In RecompLauncher, add the
   game from the release zip (or `recomplauncher.json` of a local build), choose the extracted DATA partition,

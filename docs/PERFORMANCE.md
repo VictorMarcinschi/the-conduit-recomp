@@ -695,13 +695,15 @@ request went to the file. That is constant, but far too little to explain 80 % b
 on the player's PC is not found (candidates to ask about: drive type, memory use / page file,
 virus scanner, whether it is 80 % during play or only while loading).
 
-`WRC_PRELOAD=1` (opt-in, runtime/ios/disc.cpp) keeps whole level files in RAM: `99_*` (shared,
+`WRC_PRELOAD=1` (a PC default in windowed runs since live run vispreload1, `=0` off; runtime/ios/disc.cpp) keeps whole level files in RAM: `99_*` (shared,
 349 MB) from the start, the chapter's `NN_*` (32-114 MB, `70_*` 167 MB) as soon as the game first
 reads one of them; the last two chapters stay. Movies are streamed as before. Files are read from the
 drive while they are not loaded, or if less than 1 GB of memory would stay free. Working set +460 MB
 in 04_01. Checked: after the level had loaded **0 drive reads** in both runs (2-3 per second
 before); 302,479 random reads against the plain files, with chapters loading and being dropped
 meanwhile, 0 different. Not measured on a hard disk.
+Live run vispreload1 (03_01, 4K / 60 fullscreen, 106 s): "Good"; 0 level file reads from the drive after
+loading, 0 audio underruns. A change of chapter has not been seen live.
 
 **GPU.** Busy time is our own timestamps (other programs not included):
 
