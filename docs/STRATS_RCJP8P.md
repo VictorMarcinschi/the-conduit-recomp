@@ -108,6 +108,12 @@ family that dies without `death_decompose` keeps the game's own behaviour (docs/
   every 0.3 s per native (the first call of a frame only).
 - `WRC_STRAT_DIFF=<type>` (with the census): logs every word of the first 0x800 bytes of dead strats
   of that type that changes between census ticks (how the alpha fade was found).
+- `WRC_STRAT_DIFF=vars:<type>`: the same for the script variables of live and dead strats (strat + 0x28C; count in the type record
+  at + 0x27C). The player's health is in neither block.
+- `WRC_DEV_GOTO=<type>:<index>:<seconds>[:<step>]`: puts the player at the index-th strat of a type and leaves him there.
+- `WRC_DEV_PATH=<seconds>:x,y,z;x,y,z;...`: moves the player along these points at 10 units per second, so that regions on
+  the way trigger. The memorial fight, level 03_16: `36:-160,14,-34;-160,15,-24;-153,17,-14;-146,18,-5;-138,20,3;-146,18,-5;-158,16,-18`
+  with `WRC_DEV_AIM_TYPE=Drone`.
 - `WRC_DEV_HEAP_EAT=<bytes to leave>:<seconds after the first kept body>`: fills that body's strat heap once.
 - `WRC_BODY_TRACE=1` (with `WRC_KEEP_BODIES=1`): logs the bodies' strat heaps every 5 s and every `ass_MaterialChange` of a dead strat with its
   material names (first 200).

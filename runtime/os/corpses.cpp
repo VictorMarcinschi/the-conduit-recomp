@@ -22,6 +22,8 @@
 #include "os/corpses.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <initializer_list>
 #include <cmath>
@@ -69,6 +71,14 @@ std::string type_name(uint32_t strat) {
 }
 
 std::string g_tp_type;
+std::string g_goto_type;  // WRC_DEV_GOTO
+int g_goto_index = 0;
+double g_goto_at = 1e30, g_goto_step = 0;
+std::vector<std::array<float, 3>> g_path;  // WRC_DEV_PATH
+size_t g_path_next = 0;
+double g_path_at = 0;
+constexpr uint32_t kVars = 0x28C, kTypeRec = 0x27C;  // script variables, type record (0x800D8D80)
+bool g_diff_vars = false;  // WRC_STRAT_DIFF=vars:<type>: its script variables instead of the strat
 double g_tp_at = 0;
 int g_tp_left = 0, g_tp_done = 0;
 uint8_t g_tp_saved[12];
@@ -110,6 +120,39 @@ void census_thread() {
       if (!target && !g_tp_type.empty() && e.type == g_tp_type) target = s;
       ++counts[e.type];
       cur[s] = e;
+    }
+    // Dev: WRC_DEV_GOTO=<type>:<index>:<seconds>[:<step>]: puts the player once at the index-th strat of that
+    // type and leaves him there (starts a fight further on in a level); with a step, at the next one every
+    // <step> seconds.
+    if (player && now >= g_goto_at) {
+      int k = g_goto_index;
+      for (uint32_t u = be32(mgr + kListHead); guest_ptr(u); u = be32(u + kNext)) {
+        if (type_name(u) != g_goto_type || k--) continue;
+        std::memcpy(host(player + kPos), host(u + kPos), 12);
+        const uint32_t up = bswap32(std::bit_cast<uint32_t>(bef(u + kPos + 4) + 1.0f));  // not into the floor
+        std::memcpy(host(player + kPos + 4), &up, 4);
+        log_write(LogLevel::Info, "census: player put at %s %d (%.0f %.0f %.0f)", g_goto_type.c_str(), g_goto_index,
+                  bef(u + kPos), bef(u + kPos + 4), bef(u + kPos + 8));
+        break;
+      }
+      ++g_goto_index;
+      g_goto_at = g_goto_step > 0 ? now + g_goto_step : 1e30;
+    }
+    // Dev: WRC_DEV_PATH=<seconds>:x,y,z;x,y,z;...: from that time on, moves the player along these
+    // points at 10 units per second, so that the regions on the way trigger as for a walking player.
+    if (player && g_path_next < g_path.size() && now >= g_path_at) {
+      const auto& t = g_path[g_path_next];
+      const float dx = t[0] - px, dy = t[1] - py, dz = t[2] - pz, d = std::sqrt(dx * dx + dy * dy + dz * dz);
+      const float k = d > 1 ? 1 / d : 1;  // 1 unit per 0.1 s tick
+      const float to[3] = {px + dx * k, py + dy * k, pz + dz * k};
+      for (int i = 0; i < 3; ++i) {
+        const uint32_t v = bswap32(std::bit_cast<uint32_t>(to[i]));
+        std::memcpy(host(player + kPos + 4 * uint32_t(i)), &v, 4);
+      }
+      if (d <= 1.5f) {
+        ++g_path_next;
+        log_write(LogLevel::Info, "census: path point %zu reached (%.0f %.0f %.0f)", g_path_next, t[0], t[1], t[2]);
+      }
     }
     // Dev: WRC_DEV_TELEPORT=<type>:<seconds>[:<count>]: from that time on, every 20 s, puts the
     // player at the next strat of that type (to trigger enemy spawns in headless runs).
@@ -171,8 +214,8 @@ void census_thread() {
                     it->second.cls, e.cls, now - e.born);
       } else if (counts[e.type] < 60 && now > 1) {
         const float dx = bef(a + kPos) - px, dy = bef(a + kPos + 4) - py, dz = bef(a + kPos + 8) - pz;
-        log_write(LogLevel::Info, "census: + %s 0x%08X flags %08X class %08X dist %.0f", e.type.c_str(), a, e.flags, e.cls,
-                  std::sqrt(dx * dx + dy * dy + dz * dz));
+        log_write(LogLevel::Info, "census: + %s 0x%08X flags %08X class %08X dist %.0f at %.0f %.0f %.0f", e.type.c_str(), a,
+                  e.flags, e.cls, std::sqrt(dx * dx + dy * dy + dz * dz), px + dx, py + dy, pz + dz);
       }
     }
     for (auto& [a, e] : live)
@@ -216,15 +259,18 @@ void census_thread() {
     }
     if (!g_diff_type.empty())
       for (auto& [a, e] : cur) {
-        if (e.type != g_diff_type || (e.cls & 0x10)) continue;
-        std::vector<uint32_t> now_w(0x200);
-        for (uint32_t i = 0; i < 0x200; ++i) now_w[i] = be32(a + 4 * i);
+        if (e.type != g_diff_type || ((e.cls & 0x10) && e.type != "Player")) continue;
+        const uint32_t base = g_diff_vars ? be32(a + kVars) : a, words = g_diff_vars ? be32(a + kTypeRec) : 0;
+        if (g_diff_vars && (!guest_ptr(base) || !guest_ptr(words))) continue;
+        const uint32_t nw = g_diff_vars ? be32(words + 0x14) >> 16 : 0x200;  // the script's variable count
+        std::vector<uint32_t> now_w(nw);
+        for (uint32_t i = 0; i < nw; ++i) now_w[i] = be32(base + 4 * i);
         auto it = g_diff_snap.find(a);
-        if (it != g_diff_snap.end()) {
+        if (it != g_diff_snap.end() && it->second.size() == nw) {
           std::string line;
           int n = 0;
-          for (uint32_t i = 0; i < 0x200; ++i)
-            if (now_w[i] != it->second[i] && i * 4 != 0x260 && ++n <= 24) {
+          for (uint32_t i = 0; i < nw; ++i)
+            if (now_w[i] != it->second[i] && (g_diff_vars || i * 4 != 0x260) && ++n <= (g_diff_vars ? 200 : 24)) {
               char b[48];
               std::snprintf(b, sizeof b, " +%03X %08X->%08X", i * 4, it->second[i], now_w[i]);
               line += b;
@@ -539,8 +585,22 @@ void corpses_init() {
     g_tp_at = a == std::string::npos ? 90 : std::atof(v.c_str() + a + 1);
     g_tp_left = b == std::string::npos ? 1 : std::atoi(v.c_str() + b + 1);
   }
+  if (const char* g = std::getenv("WRC_DEV_GOTO"); g && *g) {
+    char type[64] = {};
+    float at = 45, step = 0;
+    if (std::sscanf(g, "%63[^:]:%d:%f:%f", type, &g_goto_index, &at, &step) >= 2)
+      g_goto_type = type, g_goto_at = at, g_goto_step = step;
+  }
+  if (const char* w = std::getenv("WRC_DEV_PATH"); w && *w) {
+    g_path_at = std::atof(w);
+    for (const char* q = std::strchr(w, ':'); q; q = std::strchr(q + 1, ';')) {
+      std::array<float, 3> v{};
+      if (std::sscanf(q + 1, "%f,%f,%f", &v[0], &v[1], &v[2]) == 3) g_path.push_back(v);
+    }
+  }
   if (const char* a = std::getenv("WRC_DEV_AIM"); a && *a) g_aim_conv = std::atoi(a);
   if (const char* d = std::getenv("WRC_STRAT_DIFF"); d && *d) g_diff_type = d;
+  if (g_diff_type.rfind("vars:", 0) == 0) g_diff_type.erase(0, 5), g_diff_vars = true;
   if (const char* a = std::getenv("WRC_DEV_AIM_TYPE"); a && *a) g_aim_type = a;
   if (const char* e = std::getenv("WRC_STRAT_CENSUS"); e && *e == '1') std::thread(census_thread).detach();
 }

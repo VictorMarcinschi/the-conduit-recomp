@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
+#include <vector>
 #include <thread>
 #include <chrono>
 
@@ -158,6 +160,43 @@ std::string find_dol(const std::string& root) {
 }
 }  // namespace
 
+// WRC_ONE_PER_CORE=1 (opt-in): asks Windows to run this process on one logical processor per physical
+// core. With SMT it otherwise puts two of the busy threads (game, command processor, driver, completion)
+// on one core in about half of the runs, and every one of them is then ~1.4x slower for the whole run:
+// 46-50 instead of 57-60 fps in the memorial fight of 03_16 (docs/PERFORMANCE.md). CPU sets are a
+// preference, not an affinity mask: nothing is taken from other programs.
+void one_thread_per_core() {
+  const char* e = std::getenv("WRC_ONE_PER_CORE");
+  if (!e || !*e || !std::strcmp(e, "0")) return;
+  ULONG bytes = 0;
+  GetSystemCpuSetInformation(nullptr, 0, &bytes, GetCurrentProcess(), 0);
+  std::vector<uint8_t> buf(bytes);
+  if (!bytes || !GetSystemCpuSetInformation(reinterpret_cast<SYSTEM_CPU_SET_INFORMATION*>(buf.data()), bytes, &bytes,
+                                            GetCurrentProcess(), 0)) {
+    WRC_WARN("cpu: no processor list from Windows (error %lu), WRC_ONE_PER_CORE ignored", GetLastError());
+    return;
+  }
+  std::vector<ULONG> ids;
+  std::set<std::pair<int, int>> cores;  // (group, core)
+  size_t logical = 0;
+  for (ULONG at = 0; at < bytes;) {
+    const auto* i = reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(buf.data() + at);
+    at += i->Size;
+    if (i->Type != CpuSetInformation) continue;
+    ++logical;
+    if (cores.insert({i->CpuSet.Group, i->CpuSet.CoreIndex}).second) ids.push_back(i->CpuSet.Id);
+  }
+  // Without SMT there is nothing to do; with few cores the second threads are worth more than they cost.
+  if (ids.size() == logical || ids.size() < 6) {
+    WRC_INFO("cpu: %zu cores, %zu logical processors: WRC_ONE_PER_CORE not used", ids.size(), logical);
+    return;
+  }
+  if (SetProcessDefaultCpuSets(GetCurrentProcess(), ids.data(), ULONG(ids.size())))
+    WRC_INFO("cpu: one thread per core preferred (%zu cores, %zu logical processors)", ids.size(), logical);
+  else
+    WRC_WARN("cpu: SetProcessDefaultCpuSets failed (error %lu)", GetLastError());
+}
+
 int main(int argc, char** argv) {
   Options opt = parse(argc, argv);
   wrc::log_init(opt.log.empty() ? nullptr : opt.log.c_str());
@@ -167,6 +206,7 @@ int main(int argc, char** argv) {
   if (!opt.headless && opt.selftest.empty())  // the launcher's settings; a variable set outside wins
     WRC_INFO("%s", wrc::settings::apply(opt.userdata).c_str());
   apply_pc_defaults(opt.headless);
+  one_thread_per_core();
 #if !WRC_HAVE_GENERATED
   WRC_WARN("no generated guest code linked (run the recompiler on the extracted main.dol first)");
   return 0;

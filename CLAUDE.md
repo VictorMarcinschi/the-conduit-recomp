@@ -350,11 +350,11 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   times each kind of pass in `gxreplay --bench`.
 - 2026-12-25: **Input after a long pause fixed** (docs/INPUT.md "After a long pause"): WPAD disconnected the
   virtual remote after 5 minutes without a change; its sleep timer is now 0, and a button press reconnects a dropped
-  remote. Checked headless (310 s idle); not seen live.
+  remote. Checked headless (310 s idle) and live (visidle2, over 11 minutes).
 - 2026-12-25: **Idle pause menu, a PC default** (`WRC_IDLE_FPS=20`; `=0` off, launcher setting, setup
   `-PcOff idle`; docs/PERFORMANCE.md "Paused and idle"): the pause menu
   costs more GPU than play (whole scene + blur: 9.0 against 5.0 ms at 4K). After 30 s without input the
-  engine's own 20 fps mode: GPU busy 54 % -> 17 % headless. Made a default before a live look, which is still open.
+  engine's own 20 fps mode: GPU busy 54 % -> 17 % headless. Live run visidle2: 20 fps while idle, 60 at the first input.
 - 2026-12-25: **Button pictures, F1 controls map, launcher** (docs/PROMPTS.md, docs/LAUNCHER.md). `WRC_PROMPTS` (a PC
   default, `=0` off): the UI's Wii Remote pictures become keys, Xbox or PlayStation buttons of the device used last, found by
   content hash. One table of bindings (runtime/input/bindings.cpp, `WRC_KEYS` / `WRC_PAD`), DualShock / DualSense over HID, F1 shows the
@@ -363,3 +363,7 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   by windowed runs only. Checked headless (hints in 03_02, menus, every launcher page as PNG). Seen live (01 / 02, 13.6 minutes, keyboard): "Looks good"; E opens crates.
   That run ended in a crash, fixed: kept bodies (45 KB each) filled the package's 1.8 MB strat heap; the oldest are
   now released while under a quarter of it is free (docs/STRATS_RCJP8P.md "Heap guard").
+- 2026-12-25: **Memorial fight drop (46-58 fps): not the kept bodies** (docs/PERFORMANCE.md last section). Whole runs are fast or slow:
+  10 of 23 headless runs dipped below 55 fps, 0 of 7 with one logical processor per core, so likely two busy threads
+  sharing a core. `WRC_ONE_PER_CORE=1` (opt-in, CPU sets); live look open. The profiler sampled in step with the guest's
+  alarms (interrupts 40 % shown, 2.5 % real), fixed. Cheaper GX gather pipe and interrupt returns.

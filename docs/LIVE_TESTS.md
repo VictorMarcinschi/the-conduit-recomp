@@ -18,9 +18,12 @@ what to test, where, which switch, what result means what, status.
   chapter's strat heap; the oldest ones now go when it gets short. Reproduced and checked headless with a heap filled on
   purpose. To see live: a long stretch of chapter 02 with many kills, no crash; the oldest bodies vanish after about 25.
 
-- **Idle pause menu** (`WRC_IDLE_FPS=20`, 2026-12-25; a PC default before a live look): pause, leave everything alone for 30 s (the log says
-  "60 -> 20 fps"), then move the mouse: smooth at once? Also leave it for over 5 minutes: does the menu still take
-  input (this part is always on)? `WRC_IDLE_FPS=0` turns the lower rate off.
+- **Idle pause menu: passed by the log** (run visidle2, 4K / 60 fullscreen, 2026-12-25): paused for over 11 minutes, 60 -> 20 fps
+  after 30 s, 60 again at the first input, play went on 2 s later; the remote stayed connected, 0 audio underruns.
+  How the first mouse movement feels was not commented on.
+
+- **One thread per core** (`WRC_ONE_PER_CORE=1`, 2026-12-25; opt-in): a big fight, best the memorial at the end of
+  chapter 03 (46-60 fps in run visidle1). Does it hold 57-60 fps now? The log says "cpu: one thread per core preferred".
 
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines

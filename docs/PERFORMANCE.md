@@ -773,3 +773,43 @@ FUN_8008BD5C, code bytes checked first); any input or unpausing brings the old r
 
 Run idlelong (03_01, 4K, headless): 60 -> 20 fps 31 s after the last input, GPU busy 54 % -> 17 %, back to
 60 fps in the poll that saw the next press 279 s later; game clock x1.00 throughout, no audio underruns.
+
+Live run visidle2 (4K / 60 fullscreen): paused for over 11 minutes, 20 fps from 31 s after the pause, 60 fps at the first
+input, no disconnect, 0 underruns.
+
+## The drop in the memorial fight: two threads on one core (2026-12-25)
+
+Live run visidle1 fell to 46-58 fps for 90 s in the fight at the memorial (end of chapter 03). Kept bodies were the
+suspect. **They are not the cause**:
+
+- the same run held 59.6 fps on average (lowest 5 s: 56.9) for the 4 minutes before, with 41 bodies in the level;
+- headless (level 03_16, `WRC_DEV_PATH` into the fight, 4K / 60) the drop appears with no body or one;
+- bodies on / off, two runs each on one build: lowest 5 s 57.8, 56.7 / 57.7, 58.0 fps.
+Not measured: a view filled with many bodies (the scripted player dies after ~15 s of the fight).
+
+The fight is heavy on the game thread (drawing the scene 2.7 -> 11.9 ms per frame by the old, biased profile; up to 2,000 draws), so
+it shows what decides: **whole runs are fast or slow on the same build**. Slow ones record the same draws in 4.1-4.8 ms
+instead of 3.0-3.2. Processor: Ryzen 9 9950X3D2, 2 x 8 cores with SMT. Lowest 5 s window in the fight:
+
+| processors allowed | runs | lowest 5 s, fps | below 55 |
+|---|---|---|---|
+| all (Windows decides) | 23 | 45.9-58.8 | 10 |
+| one half (8 cores, SMT) | 4 | 53.3-57.8 | 1 |
+| one per core (masks, or `WRC_ONE_PER_CORE=1`) | 7 | 57.3-58.8 | 0 |
+
+So the likely cause is two busy threads on the two halves of one core. `WRC_ONE_PER_CORE=1` (opt-in, launcher/main.cpp)
+gives Windows a CPU-set preference for one logical processor per core; not used without SMT or below 6
+cores. The placement itself was not recorded, and slow runs came in clusters, some with another game running; three
+interleaved pairs of the final build had no slow run on either side. Seen on this processor only.
+
+**The profiler was biased**: it woke on the system tick that also delivers the guest's 1 ms alarms, so it
+showed interrupts as 35-44 % of the game thread. Timed with the time stamp counter they are 2.5 %. Samples now wait a random
+0-1 ms more, and the profile says 2.48 %. Interrupt and alarm shares in older profiles in this file are too high.
+`WRC_PROFILE_TREE=<function>[,...]` prints what runs below a function.
+
+Two costs removed on the way, both small (no frame rate difference that stands out from the two speeds above):
+
+- The write-gather pipe (every GX command) and its register lookup: 15.7 -> 9.5 % of the game thread. The burst read variables
+  the CP thread writes all the time; now each side has its own cache lines, and free FIFO space is remembered.
+- An interrupt's return went through the Windows stack unwinder: 10,400 -> 300 cycles, 3,100 times per second (~0.7 % of
+  the thread; measured by alternating both ways in one run).
