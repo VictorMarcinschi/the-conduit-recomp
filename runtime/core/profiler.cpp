@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -131,6 +132,31 @@ void report(const std::vector<Sample>& samples, const std::string& out_path, dou
       std::fprintf(f, "    %6llu  %s\n", (unsigned long long)cc, ch.c_str());
     }
   }
+  // WRC_PROFILE_TREE=<function>[,...]: what runs below it (part of the name; the outermost match counts).
+  if (const char* want = std::getenv("WRC_PROFILE_TREE"); want && *want) {
+    std::string list = want;
+    for (size_t at = 0; at <= list.size();) {
+      const size_t end = std::min(list.find(',', at), list.size());
+      const std::string root = list.substr(at, end - at);
+      at = end + 1;
+      if (root.empty()) continue;
+      std::map<std::string, uint64_t> paths;  // "a/b/c" -> samples; sorted, so parents come first
+      for (const Sample& s : samples) {
+        int i = s.n - 1;
+        while (i >= 0 && name(s.pc[i]).find(root) == std::string::npos) --i;
+        std::string path;
+        for (int d = 0; i >= 0 && d < 7; --i, ++d) ++paths[path += (d ? "\x01" : "") + name(s.pc[i])];
+      }
+      std::fprintf(f, "\n== below %s ==\n", root.c_str());
+      for (auto& [path, n] : paths) {
+        if (double(n) < total * 0.002) continue;
+        const size_t cut = path.rfind('\x01');
+        const auto depth = std::count(path.begin(), path.end(), '\x01');
+        std::fprintf(f, "%6.2f %%  %*s%s\n", 100.0 * double(n) / total, int(depth * 2), "",
+                     path.c_str() + (cut == std::string::npos ? 0 : cut + 1));
+      }
+    }
+  }
   std::fclose(f);
   log_write(LogLevel::Info, "profiler: %zu samples written to %s", samples.size(), out_path.c_str());
 }
@@ -192,7 +218,14 @@ void start_on(HANDLE th, const char* out_path, const char* who_name) {
     std::vector<Sample> samples;
     samples.reserve(size_t(len * 1100));
     auto t1 = std::chrono::steady_clock::now();
+    uint32_t rnd = 0x2F6E2B1u;
     while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count() < len) {
+      // The timer below wakes on the system tick, and so does the clock thread that delivers the
+      // guest's 1 ms alarms: without a random delay the samples land in the interrupt handlers
+      // (40 % of the game thread in a profile, 2.5 % measured with the time stamp counter).
+      rnd ^= rnd << 13, rnd ^= rnd >> 17, rnd ^= rnd << 5;
+      const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(rnd % 1000);
+      while (std::chrono::steady_clock::now() < until) YieldProcessor();
       if (SuspendThread(th) != DWORD(-1)) {
         CONTEXT ctx{};
         ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
