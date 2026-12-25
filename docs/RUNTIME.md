@@ -96,4 +96,6 @@ detection), OSCancelThread of a parked thread; they will be checked on the real 
   `WRC_TRACE_PEEK=addr,...` adds guest words to each line. Run with `-Config Trace`.
 - `WRC_DISC_TRACE=1` logs every disc read (file, offset, size); without it the first read of each
   file is logged.
+- `WRC_PRELOAD=1` keeps level files in RAM (docs/PERFORMANCE.md "Drive reads and GPU load"); the
+  trace then shows only the reads that still go to the drive.
 - MSL `printf` (0x80178C30) goes to the log as `[printf]` (the retail build prints little).

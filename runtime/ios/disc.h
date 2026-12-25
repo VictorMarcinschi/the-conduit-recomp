@@ -3,6 +3,7 @@
 // boot.bin gives, and every FST file at its FST offset.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,12 @@ class DiscImage {
   struct Extent {
     uint64_t offset, size;
     std::wstring path;
+    int group = -1;  // WRC_PRELOAD: the NN of a level file NN_*.gcs / .gcm, -1 = never kept in RAM
+    std::unique_ptr<uint8_t[]> ram;  // the whole file once loaded; guarded by the file mutex
   };
+  void preload_init();
+  void preload_touch(int group);  // with the file mutex held
+  void preload_thread();
   std::vector<Extent> extents_;  // sorted by offset
   std::vector<uint8_t> header_, tmd_;
   uint64_t end_ = 0;
