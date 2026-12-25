@@ -24,6 +24,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <filesystem>
 #include <string>
 #include <mutex>
@@ -349,7 +351,11 @@ uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
 
 // readback: host-cached memory. Plain host-visible memory is write-combined on NVIDIA, and the
 // CPU read 1.1 MB of EFB copy per frame from it at ~25 ms (run perf1 / perf2).
-Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool readback = false) {
+// vram: video memory the CPU can write (resizable BAR), when there is some to spare: the first
+// host-visible type is system memory, and the GPU then fetches ~21 MB of vertices per frame and the
+// shaders' XF / BP snapshots over PCIe. Written once, front to back, never read by the CPU.
+// Without resizable BAR (a 256 MB window) or with WRC_VRAM_RINGS=0: system memory.
+Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool readback = false, bool vram = false) {
   Buffer b;
   b.size = b.hi = size;
   VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -363,7 +369,22 @@ Buffer make_buffer(VkDeviceSize size, VkBufferUsageFlags usage, bool readback = 
   VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   if (readback) want |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
   ai.memoryTypeIndex = mem_type(req.memoryTypeBits, want);
-  VKCHECK(vkAllocateMemory(v.dev, &ai, nullptr, &b.mem));
+  if (vram) {
+    const char* e = std::getenv("WRC_VRAM_RINGS");
+    const VkMemoryPropertyFlags dw = want | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    for (uint32_t i = 0; i < v.memprops.memoryTypeCount && !(e && *e == '0'); ++i) {
+      const VkMemoryType& t = v.memprops.memoryTypes[i];
+      if (!(req.memoryTypeBits & (1u << i)) || (t.propertyFlags & dw) != dw || v.memprops.memoryHeaps[t.heapIndex].size < (2ull << 30))
+        continue;
+      VkMemoryAllocateInfo va = ai;
+      va.memoryTypeIndex = i;
+      if (vkAllocateMemory(v.dev, &va, nullptr, &b.mem) == VK_SUCCESS) break;
+      b.mem = VK_NULL_HANDLE;
+    }
+    log_once(0x7E900000ull, LogLevel::Info, "renderer: vertices and draw state in %s",
+             b.mem ? "video memory" : "system memory (no resizable BAR, or WRC_VRAM_RINGS=0)");
+  }
+  if (!b.mem) VKCHECK(vkAllocateMemory(v.dev, &ai, nullptr, &b.mem));
   VKCHECK(vkBindBufferMemory(v.dev, b.buf, b.mem, 0));
   VKCHECK(vkMapMemory(v.dev, b.mem, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&b.map)));
   return b;
@@ -436,6 +457,47 @@ void mem_barrier(VkPipelineStageFlags2 src, VkAccessFlags2 srca, VkPipelineStage
 }
 
 // ---- command buffer lifecycle -------------------------------------------------------------------
+// WRC_GPU_PROFILE=1 (dev, WRC_FRAME_DEFER off): GPU time per kind of pass, for the replay tool's
+// --bench. A mark is a timestamp once everything before it is done; the time up to the next mark in
+// the same command buffer belongs to it. The marks keep passes from overlapping: compare the parts,
+// not the sum with an unprofiled run.
+struct GpuMarks {
+  static constexpr uint32_t kMax = 8192;
+  bool on = false;
+  VkQueryPool pool = VK_NULL_HANDLE;
+  std::vector<std::string> names;  // of this flush; "" ends a command buffer
+  std::map<std::string, std::pair<double, uint64_t>> total;
+  uint32_t copies = 0;             // since the last XFB copy: names the draw passes
+} g_marks;
+
+void gpu_mark(const std::string& name) {
+  GpuMarks& m = g_marks;
+  if (!m.on || !v.recording || m.names.size() >= GpuMarks::kMax) return;
+  vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, m.pool, uint32_t(m.names.size()));
+  m.names.push_back(name);
+}
+
+void gpu_marks_collect() {  // after the flush's fence
+  GpuMarks& m = g_marks;
+  if (!m.on || m.names.empty()) return;
+  std::vector<uint64_t> t(m.names.size());
+  if (vkGetQueryPoolResults(v.dev, m.pool, 0, uint32_t(t.size()), t.size() * 8, t.data(), 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+    for (size_t i = 0; i + 1 < t.size(); ++i)
+      if (!m.names[i].empty() && t[i + 1] > t[i]) {
+        auto& e = m.total[m.names[i]];
+        e.first += double(t[i + 1] - t[i]) * v.ts_period_ns / 1e6;
+        ++e.second;
+      }
+  m.names.clear();
+}
+
+void gpu_marks_print() {
+  if (!g_marks.on || !v.xfb_copies) return;
+  const double n = double(v.xfb_copies);
+  for (auto& [k, e] : g_marks.total)
+    log_write(LogLevel::Info, "GPU profile: %-44s %7.3f ms per frame, %6.1f x", k.c_str(), e.first / n, double(e.second) / n);
+}
+
 void begin_cmd() {
   if (v.recording) return;
   v.cmd = v.cmds[v.cmd_base + v.cmd_i];
@@ -447,6 +509,7 @@ void begin_cmd() {
   vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i));
   v.recording = true;
   v.draws_in_cmd = 0;
+  if (g_marks.on && g_marks.names.empty()) vkCmdResetQueryPool(v.cmd, g_marks.pool, 0, GpuMarks::kMax);
 }
 
 void end_rendering() {
@@ -475,6 +538,7 @@ void begin_rendering() {
   ri.colorAttachmentCount = v.gbuf ? gbuf_targets : 1;
   ri.pColorAttachments = cas;
   ri.pDepthAttachment = &da;
+  if (g_marks.on) gpu_mark("draws after copy " + std::to_string(100 + g_marks.copies));
   vkCmdBeginRendering(v.cmd, &ri);
   v.rendering = true;
   VkDescriptorSet set = v.set;
@@ -495,6 +559,7 @@ void submit_early() {
     return;
   }
   end_rendering();
+  gpu_mark("");
   vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
   VKCHECK(vkEndCommandBuffer(v.cmd));
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -524,6 +589,7 @@ void flush() {
   begin_cmd();  // nothing open but buffers in flight: an empty one carries the fence
   Scoped timer(kFlush);
   end_rendering();
+  gpu_mark("");
   vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
   VKCHECK(vkEndCommandBuffer(v.cmd));
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -539,6 +605,7 @@ void flush() {
   if (v.rt_on) rt::collect();
   drain_completions();  // their copies leave the readback ring before it is reused
   add_gpu_time(v.cmd_base, v.cmd_i + 1);  // this flush's command buffers
+  gpu_marks_collect();
   v.recording = false;
   v.cmd_i = 0;
   ++v.stats.submits;
@@ -762,12 +829,125 @@ VkBlendFactor dst_factor(uint32_t f) {
 
 // key: topology (2 bits), blend register bits that matter, EFB has alpha (RGBA6); ray tracing:
 // the normals target is bound (gbuf), and this draw writes it (normals)
-VkPipeline pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf = false, bool normals = false) {
+// WRC_SHADER_SPEC: the fragment shader's code-selecting state as specialisation constants
+// (gx_uber.frag SB()). 72 words: BP 0x00, 0x10-0x1F, 0x25-0x2F, 0xC0-0xDF, 0x43, 0xF1, 0xF3, 0xF5,
+// 0xF6-0xFD, with every bit the shader does not read for this draw cleared, so that draws that
+// need the same code share a pipeline.
+using SpecState = std::array<uint32_t, 72>;
+struct SpecHash {
+  size_t operator()(const SpecState& s) const {
+    uint64_t w[36], h[4] = {1, 2, 3, 4};  // four lanes: the multiplications overlap
+    std::memcpy(w, s.data(), sizeof w);
+    for (int i = 0; i < 36; i += 4)
+      for (int k = 0; k < 4; ++k) h[k] = (h[k] ^ w[i + k]) * 0x9E3779B97F4A7C15ull, h[k] ^= h[k] >> 32;
+    return size_t(((h[0] * 31 + h[1]) * 31 + h[2]) * 31 + h[3]);
+  }
+};
+inline void spec_state(const uint32_t* bp, uint32_t* s) {  // once per draw: plain pointers, no calls
+  std::memset(s, 0, sizeof(SpecState));
+  const uint32_t stages = ((bp[0x00] >> 10) & 15) + 1, nind = (bp[0x00] >> 16) & 7;
+  s[0] = bp[0x00] & 0x00073C00;
+  for (uint32_t i = 0; i < stages; ++i) {
+    s[1 + i] = bp[0x10 + i] & 0x1FFFFF;
+    s[28 + 2 * i] = bp[0xC0 + 2 * i] & 0xFFFFFF;
+    s[29 + 2 * i] = bp[0xC1 + 2 * i] & 0xFFFFFF;
+    s[17 + 3 + i / 2] |= bp[0x28 + i / 2] & ((i & 1) ? 0x3FF000u : 0x3FFu);
+    s[64 + i / 2] |= bp[0xF6 + i / 2] & ((i & 1) ? 0xFFC000u : 0x3FF0u);
+  }
+  if (nind) s[17] = bp[0x25] & 0xFFFF, s[18] = bp[0x26] & 0xFFFF, s[19] = bp[0x27] & 0xFFFFFF;
+  for (uint32_t i = 0; i < 8; ++i) s[64 + i] |= bp[0xF6 + i] & 15;  // swap tables
+  s[60] = bp[0x43] & 7;
+  if (((bp[0xF1] >> 21) & 7) >= 2) s[61] = bp[0xF1] & 0xF00000;
+  s[62] = bp[0xF3] & 0xFF0000;  // functions and logic; the references stay in the snapshot
+  s[63] = s[61] ? bp[0xF5] & 15 : 0;  // Z textures: only fog reads the result
+}
+
+VkPipeline create_pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf, bool normals, const SpecState* spec);
+
+// Specialised pipelines are made on threads of their own; a draw uses the uber pipeline until its
+// own is there. WRC_SHADER_SPEC=sync waits instead (checks, measurements).
+struct SpecPipes {
+  enum Mode { kOff, kAsync, kSync } mode = kOff;
+  struct Entry {
+    std::atomic<VkPipeline> p{VK_NULL_HANDLE};
+    SpecState state;
+    uint32_t topo, blend;
+    bool efb_alpha, gbuf, normals;
+  };
+  std::unordered_map<SpecState, uint32_t, SpecHash> ids;
+  std::unordered_map<uint64_t, std::unique_ptr<Entry>> entries;  // render thread only; entries stay
+  std::mutex m;
+  std::condition_variable cv;
+  std::deque<Entry*> queue;
+  Entry* last = nullptr;
+  uint64_t last_key = 0;
+  uint64_t draws = 0, uber = 0;  // since the last log line
+  std::atomic<uint32_t> made{0};
+} g_spec;
+
+void spec_thread() {
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+  for (;;) {
+    SpecPipes::Entry* e;
+    {
+      std::unique_lock<std::mutex> lk(g_spec.m);
+      g_spec.cv.wait(lk, [] { return !g_spec.queue.empty(); });
+      e = g_spec.queue.front();
+      g_spec.queue.pop_front();
+    }
+    e->p.store(create_pipeline(e->topo, e->blend, e->efb_alpha, e->gbuf, e->normals, &e->state), std::memory_order_release);
+    ++g_spec.made;
+  }
+}
+
+VkPipeline spec_pipeline(const uint32_t* bp, uint64_t key, uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf, bool normals) {
+  SpecState st;
+  spec_state(bp, st.data());
+  ++g_spec.draws;
+  // the same material as the draw before
+  if (g_spec.last && key == g_spec.last_key && !std::memcmp(&st, &g_spec.last->state, sizeof st))
+    if (const VkPipeline p = g_spec.last->p.load(std::memory_order_acquire)) return p;
+  auto idit = g_spec.ids.find(st);
+  if (idit == g_spec.ids.end()) idit = g_spec.ids.emplace(st, uint32_t(g_spec.ids.size())).first;
+  auto& e = g_spec.entries[key | uint64_t(idit->second) << 24];
+  if (!e) {
+    e = std::make_unique<SpecPipes::Entry>();
+    e->state = st;
+    e->topo = topo, e->blend = blend, e->efb_alpha = efb_alpha, e->gbuf = gbuf, e->normals = normals;
+    if (g_spec.mode == SpecPipes::kSync) {
+      e->p = create_pipeline(topo, blend, efb_alpha, gbuf, normals, &st);
+      ++g_spec.made;
+    } else {
+      std::lock_guard<std::mutex> lk(g_spec.m);
+      g_spec.queue.push_back(e.get());
+      g_spec.cv.notify_one();
+    }
+  }
+  g_spec.last = e.get();
+  g_spec.last_key = key;
+  const VkPipeline p = e->p.load(std::memory_order_acquire);
+  if (!p) ++g_spec.uber;
+  return p;
+}
+
+VkPipeline pipeline(const uint32_t* bp, uint32_t topo, bool gbuf, bool normals) {
+  // The bits the pipeline uses: logic op and dither only matter for a log line.
+  const uint32_t blend = bp[0x41];
+  const bool efb_alpha = (bp[0x43] & 7) == 1;
   uint64_t key = uint64_t(topo) | uint64_t(blend & 0xFFFF) << 2 | uint64_t(efb_alpha) << 18 | uint64_t(gbuf) << 19 |
                  uint64_t(gbuf && normals) << 20;
+  if (g_spec.mode != SpecPipes::kOff)
+    if (VkPipeline p = spec_pipeline(bp, key, topo, blend, efb_alpha, gbuf, normals)) return p;
   auto it = v.pipelines.find(key);
   if (it != v.pipelines.end()) return it->second;
+  VkPipeline p = create_pipeline(topo, blend, efb_alpha, gbuf, normals, nullptr);
+  v.pipelines[key] = p;
+  ++v.stats.pipelines;
+  return p;
+}
 
+// Any thread.
+VkPipeline create_pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf, bool normals, const SpecState* spec) {
   VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
   st[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -776,6 +956,14 @@ VkPipeline pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf = f
   st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
   st[1].module = gbuf ? v.fs_g : v.fs;
   st[1].pName = "main";
+  uint32_t sdata[73] = {1};
+  VkSpecializationMapEntry sme[73];
+  VkSpecializationInfo sinfo{73, sme, sizeof sdata, sdata};
+  if (spec) {
+    std::memcpy(sdata + 1, spec->data(), sizeof *spec);
+    for (uint32_t i = 0; i < 73; ++i) sme[i] = {i, i * 4, 4};
+    st[1].pSpecializationInfo = &sinfo;
+  }
 
   VkVertexInputBindingDescription bind{0, sizeof(HostVertex), VK_VERTEX_INPUT_RATE_VERTEX};
   VkVertexInputAttributeDescription at[11] = {
@@ -864,8 +1052,6 @@ VkPipeline pipeline(uint32_t topo, uint32_t blend, bool efb_alpha, bool gbuf = f
   ci.layout = v.layout;
   VkPipeline p;
   VKCHECK(vkCreateGraphicsPipelines(v.dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
-  v.pipelines[key] = p;
-  ++v.stats.pipelines;
   return p;
 }
 
@@ -1311,7 +1497,7 @@ void on_draw(const gx::Draw& d) {
 
   begin_rendering();
   vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                    pipeline(topo, g.bp[0x41], (g.bp[0x43] & 7) == 1, v.gbuf, rt_kind != 0));
+                    pipeline(g.bp, topo, v.gbuf, rt_kind != 0));
   // The shader maps EFB pixels to clip space with the native size (pc.efb_w / h); the viewport is
   // the scaled EFB, so every EFB pixel covers scale x scale pixels.
   const int32_t S = int32_t(v.scale);
@@ -1915,6 +2101,7 @@ bool frame_handover(VkDeviceSize off, uint32_t w, uint32_t h, uint32_t dest, uin
   VKCHECK(vkResetFences(v.dev, 1, &fence));
   begin_cmd();
   end_rendering();
+  gpu_mark("");
   vkCmdWriteTimestamp2(v.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, v.ts_pool, 2 * (v.cmd_base + v.cmd_i) + 1);
   VKCHECK(vkEndCommandBuffer(v.cmd));
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -2073,6 +2260,10 @@ void on_efb_copy(uint32_t c) {
   VkDeviceSize toff = off + ((esz + 255) & ~VkDeviceSize(255));
   begin_cmd();
   end_rendering();
+  char mk[64] = "";
+  if (g_marks.on) std::snprintf(mk, sizeof mk, " %ux%u", w, h);
+  ++g_marks.copies;
+  gpu_mark(std::string("copy: EFB to readable") + mk);
   barrier(v.efb_color.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
           VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -2093,6 +2284,7 @@ void on_efb_copy(uint32_t c) {
     }
   }
   if (S > 1 && !depth && !have_native) {  // the native-size pixels every CPU-visible result is made from
+    gpu_mark(std::string("copy: downsample") + mk);
     const VkPipelineLayout dl = v.down_lin ? v.zlayout : v.clayout;
     vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, v.down_lin ? v.down_lin_pipe : v.down_pipe);
     vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, dl, 0, 1, v.down_lin ? &v.down_lin_set : &v.down_set, 0,
@@ -2151,6 +2343,7 @@ void on_efb_copy(uint32_t c) {
                 VK_ACCESS_2_HOST_READ_BIT);
   }
   CopyTex* ct = nullptr;
+  gpu_mark(std::string("copy: native encode") + mk);
   if (gpu_path) {
     CopyTex& t = v.copytex[copy_key(dest, tw, th)];
     if (!t.enc.img) {
@@ -2256,6 +2449,7 @@ void on_efb_copy(uint32_t c) {
     }
     if (S > 1 && !prev_sampled && !depth) ++v.n_hi_skip;
     t.dbg_route <<= 2;
+    if (S > 1 && prev_sampled) gpu_mark(std::string("copy: scaled") + mk);
     if (S > 1 && prev_sampled) {  // from the scaled EFB: what draws sample (copy_texture_desc)
       DecodedTex* only = nullptr;
       uint32_t only_fmt = 0, nhi = 0;
@@ -2300,6 +2494,7 @@ void on_efb_copy(uint32_t c) {
     mem_barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     // the guest bytes, tiled, into the readback ring
+    gpu_mark(std::string("copy: tile for guest memory") + mk);
     vkCmdBindPipeline(v.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, v.tile_pipe);
     vkCmdBindDescriptorSets(v.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, v.tlayout, 0, 1, &t.tile_set, 0, nullptr);
     uint32_t words = row_bytes / 4 * rows;
@@ -2341,6 +2536,8 @@ void on_efb_copy(uint32_t c) {
       vkCmdCopyImageToBuffer(v.cmd, v.efb_color.img, VK_IMAGE_LAYOUT_GENERAL, v.shot.buf, 1, &rs);
     }
   }
+  gpu_mark(std::string("copy: EFB back to drawable") + mk);
+  if (to_xfb) g_marks.copies = 0;
   barrier(v.efb_color.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
           VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
           VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
@@ -2410,7 +2607,7 @@ void on_efb_copy(uint32_t c) {
   double el = double(now.QuadPart - last.QuadPart) / double(g_qpf.QuadPart);
   if (el >= 5.0) {
     uint64_t n = v.stats.efb_copies - last_frames;
-    char buf[1700];
+    char buf[1900];
     int k = std::snprintf(buf, sizeof buf, "renderer: %.1f frames/s (XFB copies), %.1f EFB copies/s (XFB + texture), per copy:",
                           double(v.xfb_copies - g_last_xfb) / el, n / el);
     for (int i = 0; i < kTimers; ++i) {
@@ -2442,6 +2639,11 @@ void on_efb_copy(uint32_t c) {
                          (unsigned long long)v.n_hi_enc, (unsigned long long)v.n_hi_dec, (unsigned long long)v.n_hi_skip,
                          (unsigned long long)v.n_native_fallback);
       v.n_down = v.n_down_skip = v.n_hi_fused = v.n_hi_enc = v.n_hi_dec = v.n_hi_skip = v.n_native_fallback = 0;
+    }
+    if (g_spec.mode != SpecPipes::kOff) {
+      k += std::snprintf(buf + k, sizeof buf - k, " | specialised shaders: %u materials, %u pipelines, %llu of %llu draws still on the uber shader",
+                         uint32_t(g_spec.ids.size()), g_spec.made.load(), (unsigned long long)g_spec.uber, (unsigned long long)g_spec.draws);
+      g_spec.uber = g_spec.draws = 0;
     }
     if (v.n_depth_gpu) {
       k += std::snprintf(buf + k, sizeof buf - k, " | depth copies on the GPU %llu", (unsigned long long)v.n_depth_gpu);
@@ -2694,6 +2896,12 @@ bool renderer_init(std::string* err) {
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   pci.queueFamilyIndex = v.qfam;
   VKCHECK(vkCreateCommandPool(v.dev, &pci, nullptr, &v.pool));
+  // WRC_SHADER_SPEC=1: pixel shaders specialised per material, made in the background (sync: at once).
+  if (const char* e = std::getenv("WRC_SHADER_SPEC"); e && *e && *e != '0') {
+    g_spec.mode = *e == 's' ? SpecPipes::kSync : SpecPipes::kAsync;
+    if (g_spec.mode == SpecPipes::kAsync)
+      for (int i = 0; i < 2; ++i) std::thread(spec_thread).detach();
+  }
   // WRC_FRAME_DEFER=1 (Vk::defer): needs the completion thread and the plain GPU copy path.
   if (const char* e = std::getenv("WRC_FRAME_DEFER"); e && *e == '1') {
     const char* c = std::getenv("WRC_COMPLETION");
@@ -2716,6 +2924,11 @@ bool renderer_init(std::string* err) {
     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qi.queryCount = 2 * halves * Vk::kCmds;
     VKCHECK(vkCreateQueryPool(v.dev, &qi, nullptr, &v.ts_pool));
+    if (const char* e = std::getenv("WRC_GPU_PROFILE"); e && *e == '1') {
+      qi.queryCount = GpuMarks::kMax;
+      VKCHECK(vkCreateQueryPool(v.dev, &qi, nullptr, &g_marks.pool));
+      g_marks.on = true;
+    }
     VkPhysicalDeviceProperties pp;
     vkGetPhysicalDeviceProperties(v.phys, &pp);
     v.ts_period_ns = pp.limits.timestampPeriod;
@@ -2762,10 +2975,10 @@ bool renderer_init(std::string* err) {
   v.vs = shader(gx_uber_vert, sizeof gx_uber_vert);
   v.fs = shader(gx_uber_frag, sizeof gx_uber_frag);
 
-  v.vtx = make_buffer(halves * kVertexRing, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-  v.idx = make_buffer(halves * kIndexRing, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-  v.xf = make_buffer(halves * kXfRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-  v.bp = make_buffer(halves * kBpRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  v.vtx = make_buffer(halves * kVertexRing, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, false, true);
+  v.idx = make_buffer(halves * kIndexRing, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false, true);
+  v.xf = make_buffer(halves * kXfRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, true);
+  v.bp = make_buffer(halves * kBpRing, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, true);
   v.upload = make_buffer(halves * kUploadRing, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
   // readback ring: every texture copy of a frame until the next resolve (16 MB = 11 full-EFB copies)
   v.readback = make_buffer(halves * (16u << 20), VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
@@ -3050,6 +3263,7 @@ void renderer_shutdown() {
   resolve_all(kWaitSync);
   flush();
   if (v.defer) drain_completions();  // a frame in flight with nothing recorded after it
+  gpu_marks_print();
   vkDeviceWaitIdle(v.dev);
 }
 

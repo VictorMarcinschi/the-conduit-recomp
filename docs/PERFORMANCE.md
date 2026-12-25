@@ -717,3 +717,36 @@ This is an RTX 5080, and `WRC_RES_SCALE=auto` picks 5x on a 4K monitor, so a hig
 default asks for; the frame rate is capped, it is not an uncapped loop. The game makes 30-48 EFB
 copies per frame, each with passes at the internal resolution. Menus and movies cost 6-14 % at 4K.
 A slower card needs a lower resolution; cheaper copies are the lever for all.
+
+## What a frame costs on the GPU, and two cuts (2026-12-25)
+
+`WRC_GPU_PROFILE=1` (dev, for `gxreplay --bench N`, not with `WRC_FRAME_DEFER`) times every kind of
+pass. 04_01 lobby (capture cpprof XFB 2100), 4K, effects off, 13.3 ms: **the 42 EFB copies together
+1.9 ms** (25 of them are 64 x 64 or smaller; downsampling 0.9, tiling for guest memory 0.65, scaled copies
+0.2), the draws 11.4 ms, of them the world pass 7.2 ms for ~860 draws. The world pass still cost 2.6 ms at
+1x: a large part was geometry, not pixels.
+
+- **Vertices, indices and XF / BP snapshots in video memory** (`WRC_VRAM_RINGS=0`: as before). The rings
+  were in the first host-visible memory type, i.e. system memory: ~21 MB of vertices per frame, and the
+  state the shaders read, went over PCIe. Needs resizable BAR (a CPU-visible video heap of 2 GB or
+  more); otherwise system memory as before (logged: "vertices and draw state in ...").
+- **Pixel shaders specialised per material** (`WRC_SHADER_SPEC=1`, opt-in until seen live; `sync`: made at
+  once, for checks). gx_uber.frag reads the state that selects code through SB(): specialisation
+  constants in these pipelines, so the driver drops unused stages, fog, indirect texturing and the alpha
+  test's discard. Made on two background threads; a draw uses the uber shader until its own
+  pipeline is there. 34-70 materials per level; 03_01: 22,868 of 89,133 draws on the uber shader in the
+  5 s window of the level start, then 6-38 per window.
+
+04_01 headless, 4K / 60, mean of the windows from 40 s on:
+
+| video memory | specialised | runs | GPU per frame | CP thread, recording |
+|---|---|---|---|---|
+| no | no | gpuA_old, gpuD_old | 11.0 ms | 1.3 ms |
+| yes | no | gpuF_vram | 9.7 ms | 1.8 ms |
+| yes | yes | gpuB_new, gpuC_new, gpuE_both | 6.9 ms | 2.1 ms |
+
+So -37 % GPU for +0.7 ms on the CP thread. Pictures at 4K bit-identical with both on and off on five captures
+(04_01, two each of 03_01 and 02_01) and on the 04_01 one with all four ray-traced effects; validation at 3x
+without and with AO + shadows: no messages. Measured on an RTX 5080 only.
+
+Left, in the same frame with both (profiled): world pass ~4.3 ms, copies ~1.9 ms.
