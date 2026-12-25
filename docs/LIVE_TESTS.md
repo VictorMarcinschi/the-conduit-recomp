@@ -14,10 +14,9 @@ what to test, where, which switch, what result means what, status.
   Status: **seen live 2026-12-25** (levels 01 and 02, 4K / 60, keyboard, 13.6 minutes): "Looks good"; the pictures are a PC
   default now. The log shows F1 used, E opening a crate, 60 fps. Not seen: a controller (Xbox / PlayStation).
 
-- **Crash after 13.6 minutes in that run** (open; not from the pictures): `memset` of address 0 for 0x2A30 bytes in the
-  strat create path (0x800DD0C0 -> 0x800D8D80, the script variables from allocator 0x8017037C, which returned 0).
-  Probable cause: kept bodies (`WRC_KEEP_BODIES`, 50 kept by 679 s) hold their variables' memory, and the pool guard in
-  runtime/os/corpses.cpp counts strat slots only. Not proven; until fixed, `WRC_KEEP_BODIES=0` should avoid it.
+- **Crash after 13.6 minutes in that run: fixed** (docs/STRATS_RCJP8P.md "Heap guard"). Kept bodies filled the
+  chapter's strat heap; the oldest ones now go when it gets short. Reproduced and checked headless with a heap filled on
+  purpose. To see live: a long stretch of chapter 02 with many kills, no crash; the oldest bodies vanish after about 25.
 
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines

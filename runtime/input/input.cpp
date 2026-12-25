@@ -28,6 +28,7 @@
 #include "input/bindings.h"
 #include "input/controls_overlay.h"
 #include "input/pads.h"
+#include "os/corpses.h"
 #include "os/guest_call.h"
 #include "os/title_symbols.h"
 
@@ -897,6 +898,7 @@ namespace wrc::hle {
 // (not this build of the game) direct aim stays off.
 void ass_WiiGetPointerPos(CPU& c) {
   input::dev_instruction(c);
+  os::corpses_frame(c);
   static const bool bytes_ok = [&] {
     static const uint32_t expect[] = {0x9421FFE0, 0x7C0802A6, 0x90010024, 0x93E1001C, 0x7C9F2378, 0x80850000,
                                       0x806DAC88, 0x4BF19565, 0x2C030000, 0x41820044, 0x80830EC4, 0x38000000,

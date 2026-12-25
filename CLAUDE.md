@@ -348,5 +348,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   controls (F2 now frees the mouse), E recognises the crate prompt (the hook compared the wrong words). `TheConduit.exe`
   is a launcher now (`frontend/`, replaces tools/play): play, settings, rebinding, set-up; `userdata/settings.ini`, read
   by windowed runs only. Checked headless (hints in 03_02, menus, every launcher page as PNG). Seen live (01 / 02, 13.6 minutes, keyboard): "Looks good"; E opens crates.
-  That run ended in a **crash, open**: no memory for a new strat's variables, probably held by kept bodies
-  (docs/LIVE_TESTS.md).
+  That run ended in a crash, fixed: kept bodies (45 KB each) filled the package's 1.8 MB strat heap; the oldest are
+  now released while under a quarter of it is free (docs/STRATS_RCJP8P.md "Heap guard").

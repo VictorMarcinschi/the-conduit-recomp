@@ -17,6 +17,7 @@
 // an empty check: running out crashes). Kept bodies hold pool slots, so whenever the free list
 // gets short (below a quarter of the pool, at least 64) the oldest kept body is released with
 // what ass_Remove does. Level loads free every strat, kept bodies included.
+// The strat heaps get short much sooner: keep_heap_reserve below does the same for them.
 //
 #include "os/corpses.h"
 
@@ -325,6 +326,101 @@ void keep_pool_reserve(CPU& c) {
   }
 }
 
+// Every strat's script variables come from its package's own strat heap (type record + 0 -> package, + 0 -> heap;
+// 0x800D8D80 allocates them with 0x800C2930). It is small and fixed, and when it is full the allocator returns 0,
+// which the game clears without a check: a crash (live run of 2026-12-25). Kept bodies hold their variables, so
+// the oldest bodies of a heap are released while it is short. Measured in 02_01 (run bodymeas): 1.82 MB in all,
+// 1.6 MB free, ~45 KB per dead Hybrid_Suit (its variables, weapon and parts): ~35 bodies fill it. Heap: + 0x0C first free block, + 0x10 end of that
+// list, + 0x14 bytes free, + 0x18 least free so far, + 0x1C bytes in all, + 0x20 name. Block: + 4 the next one in
+// memory, + 0x0C the next free one.
+constexpr uint32_t kHeapAlloc = 0x800C2930;
+bool g_heap_guard = false;
+struct Heap {
+  uint32_t at = 0, total = 0, free = 0, largest = 0, low = 0;
+  std::string name;
+};
+uint32_t heap_of(CPU& c, uint32_t strat) {
+  uint32_t p = rd32(c, strat + kType);
+  for (int i = 0; i < 2; ++i) {
+    if (!guest_ptr(p)) return 0;
+    p = rd32(c, p);
+  }
+  return guest_ptr(p) && rd32(c, p + 0x14) <= rd32(c, p + 0x1C) ? p : 0;
+}
+Heap read_heap(CPU& c, uint32_t at) {
+  Heap h{at, rd32(c, at + 0x1C), rd32(c, at + 0x14), 0, rd32(c, at + 0x18), ""};
+  uint32_t b = rd32(c, at + 0x0C);
+  const uint32_t end = rd32(c, at + 0x10);
+  for (int n = 0; b != end && guest_ptr(b) && n < 8192; ++n, b = rd32(c, b + 0x0C)) h.largest = std::max(h.largest, rd32(c, b + 4) - b);
+  const char* s = reinterpret_cast<const char*>(host(at + 0x20));
+  h.name.assign(s, strnlen(s, 31));
+  return h;
+}
+struct Leaving {  // released: the game frees it within a few seconds
+  uint32_t strat, handle, heap;
+  std::chrono::steady_clock::time_point at;
+};
+std::vector<Leaving> g_leaving;
+int leaving_now(uint32_t heap) {
+  return int(std::count_if(g_leaving.begin(), g_leaving.end(), [&](const Leaving& l) { return l.heap == heap; }));
+}
+
+void keep_heap_reserve(CPU& c) {
+  const auto now = std::chrono::steady_clock::now();
+  std::erase_if(g_leaving, [&](const Leaving& l) {
+    return rd32(c, l.strat + kHandle) != l.handle || now - l.at > std::chrono::seconds(10);
+  });
+  std::map<uint32_t, int> heaps;
+  for (const Body& b : g_bodies)
+    if (still_kept(c, b))
+      if (const uint32_t h = heap_of(c, b.strat)) ++heaps[h];
+  static const bool trace = std::getenv("WRC_BODY_TRACE") != nullptr;
+  static auto traced = now;
+  const bool log_now = trace && now - traced > std::chrono::seconds(5);
+  if (log_now) traced = now;
+  for (const auto& [at, n] : heaps) {
+    Heap h = read_heap(c, at);
+    if (log_now)
+      log_write(LogLevel::Info, "bodies: strat heap \"%s\": %u of %u bytes free (largest block %u, least so far %u), %d bodies, %d leaving",
+                h.name.c_str(), h.free, h.total, h.largest, h.low, n, leaving_now(at));
+    // Short: under a quarter free, or no large block. One body at a time, as the next is only needed if the memory of
+    // the last one was not enough; four at a time when it is nearly full.
+    const uint32_t reserve = h.total / 4, have = std::min(h.free, 2 * h.largest);
+    const int at_once = have >= reserve ? 0 : have >= reserve / 2 ? 1 : 4;
+    for (auto it = g_bodies.begin(); it != g_bodies.end() && leaving_now(at) < at_once;) {
+      if (!still_kept(c, *it) || heap_of(c, it->strat) != at) {
+        ++it;
+        continue;
+      }
+      g_leaving.push_back({it->strat, it->handle, at, now});
+      wr32(c, it->strat + kFlags, rd32(c, it->strat + kFlags) | 5);  // = ass_Remove
+      it = g_bodies.erase(it);
+      if (++g_released <= 5 || g_released % 50 == 0)
+        log_write(LogLevel::Info, "bodies: strat heap \"%s\" short (%u of %u bytes free, largest block %u): released the oldest body (%llu released)",
+                  h.name.c_str(), h.free, h.total, h.largest, (unsigned long long)g_released);
+    }
+  }
+}
+
+// Dev: WRC_DEV_HEAP_EAT=<bytes to leave>:<seconds after the first kept body>: takes memory from that body's strat heap
+// until so much is free, once (a full heap without an hour of play).
+void dev_heap_eat(CPU& c) {
+  static const char* e = std::getenv("WRC_DEV_HEAP_EAT");
+  if (!e || g_bodies.empty()) return;
+  static const auto t0 = std::chrono::steady_clock::now();
+  const char* k = std::strchr(e, ':');
+  if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < (k ? std::atof(k + 1) : 0)) return;
+  const uint32_t leave = uint32_t(std::atoi(e)), at = heap_of(c, g_bodies.front().strat);
+  e = nullptr;
+  if (!at) return;
+  const CPU save = c;  // the caller's registers
+  for (Heap h = read_heap(c, at); h.free > leave + 0x100 && h.largest > 0x100; h = read_heap(c, at))
+    if (!call_guest(c, kHeapAlloc, {at, std::min(h.largest - 0x40, h.free - leave), 0})) break;
+  c = save;
+  const Heap h = read_heap(c, at);
+  log_write(LogLevel::Info, "bodies: dev: strat heap \"%s\" now %u of %u bytes free", h.name.c_str(), h.free, h.total);
+}
+
 void hook_material_change(CPU& c) {
   const uint32_t a = c.r[4];  // args: from, to, material set
   if (static const bool trace = std::getenv("WRC_BODY_TRACE") != nullptr; trace && guest_ptr(c.r[3])) {
@@ -391,11 +487,17 @@ bool install_body_hooks() {
   bool alpha_ok = rd32(c, kSetPropertyTable + 4 * kPropAlpha) == kAlphaCase;
   for (uint32_t i = 0; i < std::size(setter); ++i) alpha_ok &= rd32(c, kSetProperty + 4 * i) == setter[i];
   for (uint32_t i = 0; i < std::size(alpha_case); ++i) alpha_ok &= rd32(c, kAlphaCase + 4 * i) == alpha_case[i];
+  static const uint32_t heap_alloc[] = {0x9421FFE0, 0x7C0802A6, 0x90010024, 0x3804001F, 0x54060036, 0x93E1001C,
+                                        0x93C10018, 0x7CBE2B78, 0x93A10014, 0x7C7D1B78, 0x83E3000C, 0x80830010};
+  bool heap_ok = true;
+  for (uint32_t i = 0; i < std::size(heap_alloc); ++i) heap_ok &= rd32(c, kHeapAlloc + 4 * i) == heap_alloc[i];
   delete &c;
   if (!ok) return false;
   if (!alpha_ok)
     log_write(LogLevel::Error, "bodies: strat set-property code differs: kept bodies may still fade out");
   g_alpha_guard = alpha_ok;
+  g_heap_guard = heap_ok;
+  if (!heap_ok) log_write(LogLevel::Error, "bodies: strat heap code differs: kept bodies may fill it");
   register_native(g_hooks[kMaterialChange].fn, hook_material_change);
   register_native(g_hooks[kRemove].fn, hook_skip_for_bodies<kRemove>);
   register_native(g_hooks[kSpawnAfter].fn, hook_skip_for_bodies<kSpawnAfter>);
@@ -419,6 +521,13 @@ bool strat_set_property(CPU& c) {
 }  // namespace wrc::hle
 
 namespace wrc::os {
+
+void corpses_frame(CPU& c) {
+  if (g_bodies.empty() || !g_heap_guard) return;
+  dev_heap_eat(c);
+  static const bool off = [] { const char* e = std::getenv("WRC_BODY_HEAP_GUARD"); return e && *e == '0'; }();  // A/B
+  if (!off) keep_heap_reserve(c);
+}
 
 void corpses_init() {
   if (const char* k = std::getenv("WRC_KEEP_BODIES"); k && *k == '1' && install_body_hooks())

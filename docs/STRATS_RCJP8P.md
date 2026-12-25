@@ -59,7 +59,17 @@ recognised by strat address plus handle, so a slot reused after a level load is 
 
 Pool guard: kept bodies hold strat slots. When the free list drops below a quarter of the pool (at
 least 64; 255 of 1023 in 02_01) the oldest bodies are released the way `ass_Remove` does it (log
-line `bodies: strat pool short`). So roughly 450 bodies can lie in a level before the oldest go.
+line `bodies: strat pool short`). 
+
+**Heap guard (2026-12-25).** Memory runs out long before the slots. Each package has its own small, fixed strat heap
+(type record + 0 -> package, + 0 -> heap; allocator 0x800C2930; free bytes at + 0x14, size at + 0x1C, name at + 0x20), from
+which 0x800D8D80 takes a new strat's variables. When it is full the allocator returns 0 and the game clears that address:
+a crash (live run of 2026-12-25, chapter 02, after 13.6 minutes, `memset` 0x80004388). In 02_01 the heap "02_99" has
+1.82 MB, about 1.6 MB free; a dead Hybrid_Suit holds about 45 KB (variables, weapon, parts), so ~35 bodies filled it.
+Now, once per frame, while less than a quarter of a heap is free (or its largest block is under an eighth), the oldest
+body of that heap is released, one at a time (four when it is nearly full). So about 25 suits can lie in 02_01.
+Runs with the heap filled on purpose (`WRC_DEV_HEAP_EAT`): guard off (`WRC_BODY_HEAP_GUARD=0`) crashes in the same memset
+when the next enemies spawn (heapoff); guard on releases the body, its memory is back within 0.1 s, the enemies spawn (heapon).
 
 Checked headless (ab-keep1 / ab-keep0, 02_01, same scripted kill at 84.4 s): without the switch the
 soldier is freed at 92.6 s and gone from the picture; with it the strat is still in the list at the
@@ -98,5 +108,6 @@ family that dies without `death_decompose` keeps the game's own behaviour (docs/
   every 0.3 s per native (the first call of a frame only).
 - `WRC_STRAT_DIFF=<type>` (with the census): logs every word of the first 0x800 bytes of dead strats
   of that type that changes between census ticks (how the alpha fade was found).
-- `WRC_BODY_TRACE=1` (with `WRC_KEEP_BODIES=1`): logs every `ass_MaterialChange` of a dead strat with its
+- `WRC_DEV_HEAP_EAT=<bytes to leave>:<seconds after the first kept body>`: fills that body's strat heap once.
+- `WRC_BODY_TRACE=1` (with `WRC_KEEP_BODIES=1`): logs the bodies' strat heaps every 5 s and every `ass_MaterialChange` of a dead strat with its
   material names (first 200).
