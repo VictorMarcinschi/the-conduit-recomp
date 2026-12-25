@@ -22,8 +22,9 @@ what to test, where, which switch, what result means what, status.
   after 30 s, 60 again at the first input, play went on 2 s later; the remote stayed connected, 0 audio underruns.
   How the first mouse movement feels was not commented on.
 
-- **One thread per core** (`WRC_ONE_PER_CORE=1`, 2026-12-25; opt-in): a big fight, best the memorial at the end of
-  chapter 03 (46-60 fps in run visidle1). Does it hold 57-60 fps now? The log says "cpu: one thread per core preferred".
+- **One thread per core** (`WRC_ONE_PER_CORE=1`): "Looks and performs well" (run visonecore, 4K / 60 fullscreen, the whole
+  memorial fight from 03_16, 2026-12-25). Still opt-in. Same run, open: at "Mission Completed" the prompt "1 View Player Stats"
+  does nothing (the game asks for Z; in menus the 1 key is D-pad up).
 
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines

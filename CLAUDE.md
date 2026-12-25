@@ -365,5 +365,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   now released while under a quarter of it is free (docs/STRATS_RCJP8P.md "Heap guard").
 - 2026-12-25: **Memorial fight drop (46-58 fps): not the kept bodies** (docs/PERFORMANCE.md last section). Whole runs are fast or slow:
   10 of 23 headless runs dipped below 55 fps, 0 of 7 with one logical processor per core, so likely two busy threads
-  sharing a core. `WRC_ONE_PER_CORE=1` (opt-in, CPU sets); live look open. The profiler sampled in step with the guest's
+  sharing a core. `WRC_ONE_PER_CORE=1` (opt-in, CPU sets); live run visonecore: "Looks and performs well". The profiler sampled in step with the guest's
   alarms (interrupts 40 % shown, 2.5 % real), fixed. Cheaper GX gather pipe and interrupt returns.

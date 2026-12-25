@@ -801,6 +801,9 @@ So the likely cause is two busy threads on the two halves of one core. `WRC_ONE_
 gives Windows a CPU-set preference for one logical processor per core; not used without SMT or below 6
 cores. The placement itself was not recorded, and slow runs came in clusters, some with another game running; three
 interleaved pairs of the final build had no slow run on either side. Seen on this processor only.
+Live run visonecore (4K / 60, 03_16 to the end of the mission, setting on): "Looks and performs well"; mostly 58-60 fps with up to
+1,980 draws per frame, four 5 s windows lower (56.4, 54.2, 53.9, and 50.9 around a death and checkpoint reload), 0 audio underruns.
+One run, so it does not prove the setting; few bodies were kept in it.
 
 **The profiler was biased**: it woke on the system tick that also delivers the guest's 1 ms alarms, so it
 showed interrupts as 35-44 % of the game thread. Timed with the time stamp counter they are 2.5 %. Samples now wait a random
