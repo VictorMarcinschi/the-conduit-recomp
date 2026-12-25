@@ -117,7 +117,7 @@ with the strings they point to (`flashtrace:`).
 
 `WRC_NATIVE_TRACE=3`: the same in menus too.
 
-## Quit to Desktop (`WRC_QUIT_MENU=1`, opt-in, 2026-12-26)
+## Quit to Desktop (`WRC_QUIT_MENU`, a PC default in windowed runs since 2026-12-26, `=0` off)
 
 A button of our own at the end of the game's main menu, with its help text, in the game's five languages; choosing it ends
 the program (`runtime/os/quit_menu.cpp`). The launcher has a setting for it (Gameplay).
@@ -131,7 +131,7 @@ the program (`runtime/os/quit_menu.cpp`). The launcher has a setting for it (Gam
 - **The end:** as closing the window, but only once no save file has been open for writing for half a second. The exit code is 0, or
   `WRC_QUIT_CODE`: the launcher's menu sets 10 and then closes too instead of coming back.
 - Checked headless (runs quitmenu4-7): place, help text, wrapping past both ends, chosen with the pointer, exit code; without the
-  switch the menu is unchanged. Only seen in English.
+  switch the menu is unchanged. Seen live from the launcher ("looked good"): both closed. Only seen in English.
 
 ## Mouse look (default on since 2026-11-10; `WRC_MOUSELOOK=0` turns it off)
 

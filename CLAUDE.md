@@ -375,6 +375,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   nothing (nothing sent Z in menus; pictures for 2 and pad C were wrong too). `menu_binding` in bindings.cpp feeds input, pictures
   and F1; `--selftest menus` presses what each picture names (385 inputs, 0 wrong). The real end screen is to be seen live.
 - 2026-12-25: **Release v0.2.0**: launcher, button pictures, USA disc, GPU load, idle and memory fixes (everything since v0.1.1).
-- 2026-12-26: **Quit to Desktop in the main menu, opt-in** (`WRC_QUIT_MENU=1`, launcher setting; docs/INPUT.md "Quit to Desktop"): one more
+- 2026-12-26: **Quit to Desktop in the main menu, a PC default** (`WRC_QUIT_MENU=0` off, launcher setting, setup `-PcOff quit`; docs/INPUT.md "Quit to Desktop"): one more
   `vAddButton` in the title menu's Flash movie, its answers caught at the ExternalInterface callback; the launcher closes too. Checked
-  headless; live run from the launcher: game and launcher closed together. Looks not commented on yet; still opt-in.
+  headless; live run from the launcher: game and launcher closed together. "It looked good".

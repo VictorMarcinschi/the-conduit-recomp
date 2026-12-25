@@ -34,7 +34,7 @@ const std::vector<Setting>& table() {
       {"raytracing", "reflections", "WRC_RT_REFL", "Reflections",
        "Reflections on polished floors, metal and marble. Costs more than the others. F9 switches them while you play.", "0", kOnOff},
       {"gameplay", "bodies", "WRC_KEEP_BODIES", "Fallen Enemies Stay", "On the Wii, defeated enemies dissolve after a few seconds.", "1", kOnOff},
-      {"gameplay", "quit_menu", "WRC_QUIT_MENU", "Quit to Desktop in Main Menu", "Adds a button that closes the game at the end of its main menu.", "0",
+      {"gameplay", "quit_menu", "WRC_QUIT_MENU", "Quit to Desktop in Main Menu", "Adds a button that closes the game at the end of its main menu.", "1",
        kOnOff},
       {"controls", "prompts", "WRC_PROMPTS", "Button Pictures",
        "The game's hints show your keys or your controller's buttons, or the Wii Remote's as on the disc.", "1",

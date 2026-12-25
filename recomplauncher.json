@@ -107,8 +107,8 @@
       "id": "quit_menu", "label": "Quit to Desktop in Main Menu", "group": "Gameplay", "in": "args",
       "help": "Adds a button that closes the game at the end of its main menu.",
       "choices": [
-        { "label": "Off", "args": [] },
-        { "label": "On", "args": ["--set=WRC_QUIT_MENU=1"] }
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_QUIT_MENU=0"] }
       ]
     },
     {

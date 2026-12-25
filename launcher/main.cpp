@@ -130,7 +130,8 @@ void start_watchdog(double seconds) {
 // visdefer1 / visatcopy1, docs/PERFORMANCE.md; level files in RAM, WRC_PRELOAD=0, added 2026-12-25
 // after live run vispreload1; pixel shaders per material, WRC_SHADER_SPEC=0, added 2026-12-25 after
 // live run visspec2; 20 fps in a pause menu left alone, WRC_IDLE_FPS=0, added 2026-12-25 on the
-// owner's decision before a live run). Ray tracing (WRC_RT_AO / _GI / _SHADOWS / _REFL=1) is
+// owner's decision before a live run; Quit to Desktop in the main menu, WRC_QUIT_MENU=0, added
+// 2026-12-26 after a live run). Ray tracing (WRC_RT_AO / _GI / _SHADOWS / _REFL=1) is
 // opt-in: a default from 2026-11-12 to 2026-12-24.
 // WRC_PC_DEFAULTS=0 skips them all (console behaviour). Headless runs keep the console defaults
 // so automated checks and measurements stay comparable with earlier runs.
@@ -141,7 +142,7 @@ void apply_pc_defaults(bool headless) {
       {"WRC_FPS", "60"},       {"WRC_RES_SCALE", "auto"}, {"WRC_FULLSCREEN", "1"},
       {"WRC_KEEP_BODIES", "1"}, {"WRC_FRAME_DEFER", "1"}, {"WRC_PRESENT_AT_COPY", "1"},
       {"WRC_PRELOAD", "1"},     {"WRC_SHADER_SPEC", "1"},
-      {"WRC_IDLE_FPS", "20"}, {"WRC_PROMPTS", "1"},
+      {"WRC_IDLE_FPS", "20"}, {"WRC_PROMPTS", "1"}, {"WRC_QUIT_MENU", "1"},
   };
   std::string set;
   for (const auto& kv : kDefaults) {

@@ -84,7 +84,7 @@ Ray tracing is off by default. Each can be changed on the settings page of TheCo
     set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_KEEP_BODIES=0
     or all at once:  set WRC_PC_DEFAULTS=0
     ray tracing on:  set WRC_RT_AO=1   set WRC_RT_GI=1 (needs WRC_RT_AO=1)   set WRC_RT_SHADOWS=1
-(setup.cmd -PcOff fps,res,fullscreen,bodies,frames,present,preload,shaders,idle and -PcOn ao,gi,shadows write such lines for you).
+(setup.cmd -PcOff fps,res,fullscreen,bodies,frames,present,preload,shaders,idle,quit and -PcOn ao,gi,shadows write such lines for you).
 
 Online play (Nintendo WFC), Wii Speak and WiiConnect24 are not available.
 
