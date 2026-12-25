@@ -682,3 +682,36 @@ Another program's game was on the GPU during the A/B, so frame rates are not com
 instead: samples inside the frame function 0x8005CDE8 per rendered frame. **Old 15.1 and 13.2 ms,
 new 8.3, 8.8 and 8.7 ms.** New runs that had the GPU to themselves held 59.9-60.0 fps in every lobby
 window (gtwk2new, gtcm2new). An old exe needs its own PDB to be profiled: build it in a worktree.
+
+## Drive reads and GPU load (2026-12-25)
+
+A player report: constant disc read load of 80 %, GPU always at 80 %. Measured headless, 04_01,
+60 fps, effects off (runs loadcheck4kb, preload1440, preload1080; `WRC_DISC_TRACE=1`).
+
+**Drive.** In the level the game reads 2-3 pieces of 32 KB per second (0.07 MB/s), all the time,
+alternating between `99_98.gcs` and `04_99.gcs` (it looks like streamed sounds). Loading the level:
+up to 68 reads and 3.8 MB per second over a 5 s window; a movie: 27 reads, 0.9 MB per second. Every
+request went to the file. That is constant, but far too little to explain 80 % by itself: the cause
+on the player's PC is not found (candidates to ask about: drive type, memory use / page file,
+virus scanner, whether it is 80 % during play or only while loading).
+
+`WRC_PRELOAD=1` (opt-in, runtime/ios/disc.cpp) keeps whole level files in RAM: `99_*` (shared,
+349 MB) from the start, the chapter's `NN_*` (32-114 MB, `70_*` 167 MB) as soon as the game first
+reads one of them; the last two chapters stay. Movies are streamed as before. Files are read from the
+drive while they are not loaded, or if less than 1 GB of memory would stay free. Working set +460 MB
+in 04_01. Checked: after the level had loaded **0 drive reads** in both runs (2-3 per second
+before); 302,479 random reads against the plain files, with chapters loading and being dropped
+meanwhile, 0 different. Not measured on a hard disk.
+
+**GPU.** Busy time is our own timestamps (other programs not included):
+
+| internal resolution | GPU per frame in the level | busy at 60 fps |
+|---|---|---|
+| 5x (`4k`) | 9.8-15.5 ms | 59-93 % |
+| 4x (`1440p`) | 7.6-12.0 ms | 45-72 % |
+| 3x (`1080p`) | 5.1-7.2 ms | 31-42 % |
+
+This is an RTX 5080, and `WRC_RES_SCALE=auto` picks 5x on a 4K monitor, so a high load is what the
+default asks for; the frame rate is capped, it is not an uncapped loop. The game makes 30-48 EFB
+copies per frame, each with passes at the internal resolution. Menus and movies cost 6-14 % at 4K.
+A slower card needs a lower resolution; cheaper copies are the lever for all.

@@ -3,6 +3,10 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <new>
+#include <thread>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -44,6 +48,29 @@ struct FileCache {
     return f;
   }
 } g_files;
+
+// WRC_PRELOAD=1: whole level files in RAM, so that a level does not go back to the drive while it
+// is played (the game streams sounds in 32 KB reads all the time). Level files are NN_*: 99 is
+// shared by all levels (349 MB, loaded at the start and kept), the others belong to one chapter
+// (32-167 MB, loaded when the game first reads one of its files). The two chapters used last stay.
+// Movies are read once, front to back, and are not kept. Until a file is in RAM, and whenever it
+// cannot be, reads go to the file as before.
+constexpr int kSharedGroup = 99;
+struct Preload {
+  bool on = false;
+  int current = -1, previous = -1;  // chapters
+  std::deque<int> queue;
+  std::condition_variable cv;
+  uint64_t bytes = 0;               // in RAM now
+  uint64_t from_ram = 0, from_file = 0;  // reads of level files
+} g_pre;
+
+int level_group(const std::filesystem::path& p) {
+  const std::wstring n = p.filename().wstring();
+  auto digit = [](wchar_t c) { return c >= L'0' && c <= L'9'; };
+  if (n.size() < 3 || !digit(n[0]) || !digit(n[1]) || n[2] != L'_') return -1;
+  return (n[0] - L'0') * 10 + (n[1] - L'0');
+}
 }  // namespace
 
 DiscImage& disc() {
@@ -108,7 +135,85 @@ bool DiscImage::open(const std::string& root, std::string* err) {
   for (auto& e : extents_) end_ = std::max(end_, e.offset + e.size);
   log_write(LogLevel::Info, "disc: %zu extents, partition data up to 0x%llX", extents_.size(),
             (unsigned long long)end_);
+  preload_init();
   return true;
+}
+
+void DiscImage::preload_init() {
+  const char* e = std::getenv("WRC_PRELOAD");
+  if (!e || *e != '1') return;
+  for (auto& x : extents_) x.group = level_group(x.path);
+  g_pre.on = true;
+  g_pre.queue.push_back(kSharedGroup);
+  std::thread([this] { preload_thread(); }).detach();
+}
+
+void DiscImage::preload_touch(int group) {
+  if (group == kSharedGroup || group == g_pre.current) return;
+  if (group == g_pre.previous) {
+    std::swap(g_pre.current, g_pre.previous);
+    return;
+  }
+  const int drop = g_pre.previous;
+  g_pre.previous = g_pre.current;
+  g_pre.current = group;
+  if (drop >= 0)
+    for (auto& x : extents_)
+      if (x.group == drop && x.ram) {
+        x.ram.reset();
+        g_pre.bytes -= x.size;
+      }
+  g_pre.queue.push_back(group);
+  g_pre.cv.notify_one();
+}
+
+void DiscImage::preload_thread() {
+  for (;;) {
+    int group;
+    {
+      std::unique_lock lk(g_files.m);
+      g_pre.cv.wait(lk, [] { return !g_pre.queue.empty(); });
+      // The chapter being loaded by the game goes before the shared files.
+      auto it = std::find(g_pre.queue.begin(), g_pre.queue.end(), g_pre.current);
+      if (it == g_pre.queue.end()) it = g_pre.queue.begin();
+      group = *it;
+      g_pre.queue.erase(it);
+    }
+    const ULONGLONG t0 = GetTickCount64();
+    uint64_t loaded = 0;
+    // offset, size, path and group never change after open(); only ram needs the mutex.
+    for (auto& x : extents_) {
+      if (x.group != group || !x.size) continue;
+      {
+        std::lock_guard lk(g_files.m);
+        if (x.ram) continue;
+        if (group != kSharedGroup && group != g_pre.current && group != g_pre.previous) break;  // left already
+      }
+      MEMORYSTATUSEX ms{sizeof ms};
+      if (GlobalMemoryStatusEx(&ms) && ms.ullAvailPhys < x.size + (1ull << 30)) {
+        log_once(0xD15E0000000ull, LogLevel::Warn, "disc preload: under 1 GB of memory would stay free: files are read from the drive");
+        break;
+      }
+      std::unique_ptr<uint8_t[]> b(new (std::nothrow) uint8_t[size_t(x.size)]);
+      FILE* f = b ? _wfopen(x.path.c_str(), L"rb") : nullptr;
+      if (!f) continue;
+      const bool ok = std::fread(b.get(), 1, size_t(x.size), f) == x.size;
+      std::fclose(f);
+      if (!ok) {
+        log_write(LogLevel::Warn, "disc preload: cannot read all of %ls: read from the drive when needed", x.path.c_str());
+        continue;
+      }
+      std::lock_guard lk(g_files.m);
+      if (group != kSharedGroup && group != g_pre.current && group != g_pre.previous) break;
+      x.ram = std::move(b);
+      g_pre.bytes += x.size;
+      loaded += x.size;
+    }
+    std::lock_guard lk(g_files.m);
+    log_write(LogLevel::Info, "disc preload: files %02d_*: %.0f MB in %.1f s, %.0f MB in RAM (level file reads so far: %llu from RAM, %llu from the drive)",
+              group, double(loaded) / 1048576.0, double(GetTickCount64() - t0) / 1000.0, double(g_pre.bytes) / 1048576.0,
+              (unsigned long long)g_pre.from_ram, (unsigned long long)g_pre.from_file);
+  }
 }
 
 bool DiscImage::read(uint64_t offset, void* dst, uint32_t len) {
@@ -123,6 +228,16 @@ bool DiscImage::read(uint64_t offset, void* dst, uint32_t len) {
   for (; it != extents_.end() && it->offset < offset + len; ++it) {
     uint64_t lo = std::max(offset, it->offset), hi = std::min(offset + len, it->offset + it->size);
     if (lo >= hi) continue;
+    if (g_pre.on && it->group >= 0) {
+      preload_touch(it->group);
+      if (it->ram) {
+        std::memcpy(out + (lo - offset), it->ram.get() + (lo - it->offset), size_t(hi - lo));
+        covered += hi - lo;
+        ++g_pre.from_ram;
+        continue;
+      }
+      ++g_pre.from_file;
+    }
     FILE* f = g_files.get(it->path);
     if (!f) continue;
     // First read of each disc file, with the time (which files a screen streams; WRC_DISC_TRACE=1
