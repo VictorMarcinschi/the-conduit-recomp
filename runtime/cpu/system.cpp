@@ -18,6 +18,7 @@ void safe_point(CPU& c) {
 
 // ---- hardware registers ----------------------------------------------------------------------
 namespace hw {
+void (*g_gather_write)(CPU& c, uint32_t off, uint32_t size, uint32_t v) = nullptr;
 namespace {
 std::vector<MmioBlock> g_blocks;
 // Which block answers a register, per word of the three 64 KB areas in use (0xCC00, 0xCD00, 0xCD80):
@@ -64,6 +65,9 @@ uint32_t mmio_read(CPU& c, uint32_t ea, uint32_t size) {
   return 0;
 }
 void mmio_write(CPU& c, uint32_t ea, uint32_t size, uint32_t v) {
+  // The write-gather pipe takes nearly all register writes (every GX command and vertex).
+  if (ea - 0xCC008000u < 8 && hw::g_gather_write) [[likely]]
+    return hw::g_gather_write(c, ea - 0xCC008000u, size, v);
   if (const hw::MmioBlock* b = hw::find(ea)) return b->write(c, ea - b->base, size, v);
   unhandled_mmio(c, "write", ea, size, v);
 }

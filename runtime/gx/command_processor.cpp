@@ -52,15 +52,23 @@ std::mutex g_cp_mu;           // CP registers (FIFO pointers)
 std::mutex g_pe_mu;           // PE registers
 HANDLE g_cp_event = nullptr;  // wakes the CP thread (auto-reset)
 HANDLE g_cpu_event = nullptr; // wakes a game thread waiting for FIFO space (auto-reset)
-std::atomic<uint32_t> g_cp_sleeping{0}, g_cpu_waiting{0};
+// Cache lines: the game thread stores the write pointer and looks at g_cp_sleeping in every burst,
+// the CP thread stores the read pointer, busy flag and progress in every pass. Each group has a line
+// of its own: shared ones made the two cores pass them back and forth (gather_write was 11 % of the
+// game thread in the memorial fight of 03_16, run profjit).
+alignas(64) std::atomic<uint32_t> g_cp_sleeping{0};
+alignas(64) std::atomic<uint32_t> g_cpu_waiting{0};
 std::atomic<bool> g_cp_busy{false};
 uint32_t g_fifo_gen = 0;      // bumped when the CPU writes a FIFO pointer register (under g_cp_mu)
 // Lock-free copies of the hot FIFO state: the write pointer moves on every 32-byte burst and the
 // read pointer on every CP pass (taking g_cp_mu there cost ~7 % of the game thread, profile cpt2).
-std::atomic<uint32_t> g_wp_a{0}, g_rp_a{0}, g_base_a{0}, g_end_a{0}, g_ctrl_a{0};
+alignas(64) std::atomic<uint32_t> g_wp_a{0};                             // written by the game thread, per burst
+alignas(64) std::atomic<uint32_t> g_rp_a{0};                             // written by the CP thread, per pass
+alignas(64) std::atomic<uint32_t> g_base_a{0}, g_end_a{0}, g_ctrl_a{0};  // written with the registers only
+uint32_t g_space = 0;  // game thread: bytes known to be free in the FIFO (wait_for_space)
 uint64_t g_fifo_stalls = 0;
 std::atomic<uint64_t> g_fifo_written{0};  // bytes burst into the linked FIFO (wait probe)
-std::atomic<uint64_t> g_cp_progress_ms{0};  // last time the CP consumed commands (steady clock)
+alignas(64) std::atomic<uint64_t> g_cp_progress_ms{0};  // last time the CP consumed commands (steady clock)
 uint64_t now_ms() { return GetTickCount64(); }
 // Who waits for whom (WRC_WAIT_PROBE=1, the renderer's 5-second line): performance-counter ticks
 // the CP thread had nothing to parse, and ticks a game thread waited for FIFO space. Off by
@@ -215,7 +223,11 @@ void cp_thread() {
     }
     if (!more) {
       g_cp_sleeping.store(1, std::memory_order_seq_cst);
-      WaitForSingleObject(g_cp_event, 2);  // the 2 ms bound only guards against a missed kick
+      // A burst between the last look and the store above saw nobody asleep: look once more.
+      uint32_t wp = g_wp_a.load(std::memory_order_seq_cst);
+      if (wp == g_end_a.load()) wp = g_base_a.load();
+      if (!((g_ctrl_a.load() & 1) && g_rp_a.load() != wp))
+        WaitForSingleObject(g_cp_event, 2);  // the 2 ms bound only guards against a missed kick
       g_cp_sleeping.store(0, std::memory_order_seq_cst);
     }
     if (g_time_waits) g_cp_idle_ticks.fetch_add(ticks() - idle0, std::memory_order_relaxed);
@@ -258,6 +270,7 @@ void cp_write(CPU&, uint32_t off, uint32_t size, uint32_t v) {
     g_end_a.store(wrap_end(cp32(0x24)));
     if (off == 0x34 || off == 0x36) g_wp_a.store(cp32(0x34));
     if (off == 0x38 || off == 0x3A) g_rp_a.store(cp32(0x38));
+    g_space = 0;
   }
   if (off == 0x02 && (v & 0x22)) log_once(0x6F500000ull, LogLevel::Info, "GX: CP interrupts / breakpoint enabled (0x%X), not raised yet", v);
   if (off == 0x02 || off == 0x34 || off == 0x36) gp_run();
@@ -268,16 +281,20 @@ uint32_t g_pi_base = 0, g_pi_end = 0, g_pi_wp = 0;  // wp: address | bit 29 wrap
 uint8_t g_gather[32 + 4];  // a write that crosses the end of a burst spills into the last 4
 uint32_t g_gather_n = 0;
 
-// Linked mode: wait while the burst at `a` would overwrite FIFO data the CP has not read yet.
-void wait_for_space(uint32_t a) {
+// Linked mode: wait while the next burst would overwrite FIFO data the CP has not read yet. The CP only
+// ever frees more, so what is free now (g_space) can be filled without looking at its pointer again,
+// until a register write moves the FIFO.
+void wait_for_space() {
   for (;;) {
     if (!(g_ctrl_a.load() & 1)) return;  // GP not reading: nothing to protect
     uint32_t base = g_base_a.load(), end = g_end_a.load(), rp = g_rp_a.load(), wp = g_wp_a.load();
     if (!(end > base && rp >= base && rp < end && wp >= base && wp <= end)) return;
     if (wp == end) wp = base;
     uint32_t size = end - base, used = wp >= rp ? wp - rp : size - (rp - wp);
-    (void)a;
-    if (used + 32 + 4096 < size) return;  // keep a margin: the CP may be mid-command at rp
+    if (used + 32 + 4096 < size) {  // keep a margin: the CP may be mid-command at rp
+      g_space = size - used - 4096 - 1;
+      return;
+    }
     if (!g_fifo_stalls++) log_write(LogLevel::Info, "GX: FIFO full, the game thread waits for the CP thread (counted)");
     const uint64_t stall0 = ticks();
     g_cpu_waiting.store(1, std::memory_order_seq_cst);
@@ -290,8 +307,11 @@ void wait_for_space(uint32_t a) {
 
 void burst() {
   uint32_t a = g_pi_wp & 0x1FFFFFE0;
-  bool linked = (g_cpr[0x02 / 2] & 0x10) != 0;
-  if (g_async && linked) wait_for_space(a);
+  bool linked = (g_ctrl_a.load(std::memory_order_relaxed) & 0x10) != 0;  // not g_cpr: the CP thread writes there
+  if (g_async && linked) {
+    if (g_space < 32) wait_for_space();
+    g_space = g_space >= 32 ? g_space - 32 : 0;
+  }
   std::memcpy(mem(a), g_gather, 32);
   g_gather_n = 0;
   a += 32;
@@ -302,7 +322,7 @@ void burst() {
   }
   g_pi_wp = a | wrapped;
   if (linked) {  // GP linked to the CPU FIFO: its write pointer follows
-    g_fifo_written.fetch_add(32, std::memory_order_relaxed);
+    g_fifo_written.store(g_fifo_written.load(std::memory_order_relaxed) + 32, std::memory_order_relaxed);  // one writer
     if (g_async) {
       g_wp_a.store(a, std::memory_order_release);  // after the burst's bytes are in memory
     } else {
@@ -401,6 +421,7 @@ void gx_init() {
   hw::register_block({"PE", 0xCC001000, 0x100, &pe_read, &pe_write});
   hw::register_block({"PI FIFO", 0xCC00300C, 0x0C, &pi_fifo_read, &pi_fifo_write});
   hw::register_block({"GX gather pipe", 0xCC008000, 0x08, &gather_read, &gather_write});
+  hw::g_gather_write = &gather_write;
 }
 
 }  // namespace wrc::gx
