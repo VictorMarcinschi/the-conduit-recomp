@@ -135,7 +135,7 @@ void apply_pc_defaults(bool headless) {
   static const char* const kDefaults[][2] = {
       {"WRC_FPS", "60"},       {"WRC_RES_SCALE", "auto"}, {"WRC_FULLSCREEN", "1"},
       {"WRC_KEEP_BODIES", "1"}, {"WRC_FRAME_DEFER", "1"}, {"WRC_PRESENT_AT_COPY", "1"},
-      {"WRC_PRELOAD", "1"},
+      {"WRC_PRELOAD", "1"},    {"WRC_PROMPTS", "1"},
   };
   std::string set;
   for (const auto& kv : kDefaults) {

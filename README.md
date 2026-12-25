@@ -43,8 +43,8 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   1:1, WASD moves, the game's own actions are on PC keys. The game's menus keep the pointer, which
   follows the mouse. Bindings: [docs/INPUT.md](docs/INPUT.md).
 - **Xbox and PlayStation controllers,** with the right stick as the pointer. Keys and buttons can be rebound.
-- **Button pictures of what you hold:** the game's hints can show keys, Xbox or PlayStation buttons instead of the
-  Wii Remote's (`WRC_PROMPTS=1`, off by default), and **F1** shows a map of all controls
+- **Button pictures of what you hold:** the game's hints show keys, Xbox or PlayStation buttons instead of the
+  Wii Remote's (`WRC_PROMPTS=0` turns it off), and **F1** shows a map of all controls
   ([docs/PROMPTS.md](docs/PROMPTS.md)).
 - **A launcher,** `TheConduit.exe`: play, settings, controls and set-up in one menu, with mouse, keyboard or
   controller ([docs/LAUNCHER.md](docs/LAUNCHER.md)).
@@ -212,7 +212,7 @@ build\release\conduit.exe
 | `WRC_RT_REFL=1` | Ray-traced reflections (experimental, off by default; F9 toggles, F5 shows what reflects). `WRC_MATERIALS=<file>` overrides materials per texture hash |
 | `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |
-| `WRC_PROMPTS=1` | Pictures of your keys or controller buttons in the game's hints (off by default) |
+| `WRC_PROMPTS=0\|1` | Pictures of your keys or controller buttons in the game's hints (default on in a window) |
 | `WRC_PROMPTS_DEVICE=keyboard\|xbox\|playstation` | Whose pictures (default: the device used last) |
 | `WRC_AIM_ZOOM_SCALE=0` | Same turn per mouse count when zoomed in (default: scaled down with the view) |
 | `WRC_KEEP_BODIES=0\|1` | Dead enemies stay where they fell until the next level loads (default on in a window) |

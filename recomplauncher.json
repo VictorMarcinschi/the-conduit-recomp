@@ -107,8 +107,8 @@
       "id": "prompts", "label": "Button Pictures", "group": "Controls", "in": "args",
       "help": "The game's hints show your keys or your controller's buttons, or the Wii Remote's as on the disc. F1 shows all controls while you play.",
       "choices": [
-        { "label": "Wii Remote", "args": [] },
-        { "label": "My Controls", "args": ["--set=WRC_PROMPTS=1"] }
+        { "label": "My Controls", "args": [] },
+        { "label": "Wii Remote", "args": ["--set=WRC_PROMPTS=0"] }
       ]
     },
     {

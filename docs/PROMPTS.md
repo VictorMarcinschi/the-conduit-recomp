@@ -1,8 +1,8 @@
 # Button pictures and the controls map
 
-## Button pictures (`WRC_PROMPTS=1`, opt-in until seen live)
+## Button pictures (`WRC_PROMPTS`, a PC default since 2026-12-25)
 
-The game's menus and hints show Wii Remote / Nunchuk buttons. With the switch on they show what the player holds:
+The game's menus and hints show Wii Remote / Nunchuk buttons. In windowed runs (`WRC_PROMPTS=0` off; headless runs need `=1`) they show what the player holds:
 keyboard and mouse, Xbox or PlayStation, following the device used last (`WRC_PROMPTS_DEVICE=keyboard | xbox |
 playstation` fixes one; `flip` is a test aid, 5 s each).
 

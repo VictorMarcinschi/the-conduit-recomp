@@ -5,7 +5,7 @@
 // replacement is drawn here at run time (shapes and Windows' Bahnschrift) at eight times the size, so it
 // stays sharp at 4K. docs/PROMPTS.md.
 //
-// WRC_PROMPTS=1 turns it on (opt-in). WRC_PROMPTS_DEVICE=keyboard | xbox |
+// WRC_PROMPTS=1 turns it on (a PC default in windowed runs, =0 off). WRC_PROMPTS_DEVICE=keyboard | xbox |
 // playstation (default: the device used last); flip (test aid): each by turns, 5 s each.
 #pragma once
 #include <cstdint>

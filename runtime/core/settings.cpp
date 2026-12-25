@@ -35,7 +35,7 @@ const std::vector<Setting>& table() {
        "Reflections on polished floors, metal and marble. Costs more than the others. F9 switches them while you play.", "0", kOnOff},
       {"gameplay", "bodies", "WRC_KEEP_BODIES", "Fallen Enemies Stay", "On the Wii, defeated enemies dissolve after a few seconds.", "1", kOnOff},
       {"controls", "prompts", "WRC_PROMPTS", "Button Pictures",
-       "The game's hints show your keys or your controller's buttons, or the Wii Remote's as on the disc.", "0",
+       "The game's hints show your keys or your controller's buttons, or the Wii Remote's as on the disc.", "1",
        {{"1", "My Controls", "1"}, {"0", "Wii Remote", "0"}}},
       {"controls", "prompts_device", "WRC_PROMPTS_DEVICE", "Pictures For", "With My Controls: Automatic follows whatever you used last.", "auto",
        {{"auto", "Automatic", ""}, {"keyboard", "Keyboard and Mouse", "keyboard"}, {"xbox", "Xbox", "xbox"},

@@ -10,8 +10,14 @@ what to test, where, which switch, what result means what, status.
   mouse button and Esc; touching a controller changes them to its buttons; hints in a level (jump, crates, reload)
   show your keys. F1 shows / hides the controls, F2 frees the mouse. E opens an ammo crate while its hint is up. Rebind
   a key on the Controls page: the game, F1 and the hints all follow. Report: a picture that stays the Wii
-  Remote's, a wrong one, the panel misplaced or flickering, a key that does nothing. If the pictures look right they
-  become a PC default.
+  Remote's, a wrong one, the panel misplaced or flickering, a key that does nothing.
+  Status: **seen live 2026-12-25** (levels 01 and 02, 4K / 60, keyboard, 13.6 minutes): "Looks good"; the pictures are a PC
+  default now. The log shows F1 used, E opening a crate, 60 fps. Not seen: a controller (Xbox / PlayStation).
+
+- **Crash after 13.6 minutes in that run** (open; not from the pictures): `memset` of address 0 for 0x2A30 bytes in the
+  strat create path (0x800DD0C0 -> 0x800D8D80, the script variables from allocator 0x8017037C, which returned 0).
+  Probable cause: kept bodies (`WRC_KEEP_BODIES`, 50 kept by 679 s) hold their variables' memory, and the pool guard in
+  runtime/os/corpses.cpp counts strat slots only. Not proven; until fixed, `WRC_KEEP_BODIES=0` should avoid it.
 
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines

@@ -342,9 +342,11 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   report of 80 % drive and GPU load. The game streams 2-3 32 KB reads per second in a level: now 0, for +460 MB of
   memory. Too little to explain 80 %: the player's drive load is unexplained. GPU: 59-93 % busy at 4K on
   the RTX 5080, 31-42 % at 1080p (capped at 60, no runaway loop). Seen live (vispreload1, 03_01): "Good"; a change of chapter not yet seen live.
-- 2026-12-25: **Button pictures, F1 controls map, launcher** (docs/PROMPTS.md, docs/LAUNCHER.md). `WRC_PROMPTS=1` (opt-in until
-  seen live): the UI's Wii Remote pictures become keys, Xbox or PlayStation buttons of the device used last, found by
+- 2026-12-25: **Button pictures, F1 controls map, launcher** (docs/PROMPTS.md, docs/LAUNCHER.md). `WRC_PROMPTS` (a PC
+  default, `=0` off): the UI's Wii Remote pictures become keys, Xbox or PlayStation buttons of the device used last, found by
   content hash. One table of bindings (runtime/input/bindings.cpp, `WRC_KEYS` / `WRC_PAD`), DualShock / DualSense over HID, F1 shows the
   controls (F2 now frees the mouse), E recognises the crate prompt (the hook compared the wrong words). `TheConduit.exe`
   is a launcher now (`frontend/`, replaces tools/play): play, settings, rebinding, set-up; `userdata/settings.ini`, read
-  by windowed runs only. Checked headless (hints in 03_02, menus, every launcher page as PNG); nothing seen live yet.
+  by windowed runs only. Checked headless (hints in 03_02, menus, every launcher page as PNG). Seen live (01 / 02, 13.6 minutes, keyboard): "Looks good"; E opens crates.
+  That run ended in a **crash, open**: no memory for a new strat's variables, probably held by kept bodies
+  (docs/LIVE_TESTS.md).
