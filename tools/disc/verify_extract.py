@@ -2,11 +2,12 @@
 """Verify your own extracted game partition against the disc's own file table.
 
     python -I tools/disc/verify_extract.py gamedata/extracted [--manifest gamedata/analysis/manifest.json]
-                                           [--hashlist tools/recomp/config/RCJP8P/extract_sha1.txt]
+                                           [--hashlist <new list to write>]
 
 Checks: sys/boot.bin game ID is RCJP8P or RCJE8P (USA); main.dol is the one the project's addresses
 belong to (both discs must have it); sys/main.dol, apploader.img, bi2.bin, fst.bin present;
-every file listed in sys/fst.bin exists with the listed size; reports files not in the FST.
+every file listed in sys/fst.bin exists with the listed size; every SHA-1 matches the known-good list of the
+disc's version (tools/recomp/config/<game ID>/extract_sha1.txt); reports files not in the FST.
 Classifies files by magic and extension, hashes everything (SHA-1).
 The hash list holds paths, sizes and SHA-1s only (no game bytes) and may be committed as the
 regression reference for other people's extractions of the same disc.
@@ -15,6 +16,7 @@ Facts: FST layout from YAGCD / WiiBrew (12-byte entries, Wii file offsets stored
 import argparse, collections, hashlib, json, os, struct, sys
 
 EXPECT_IDS = (b"RCJP8P", b"RCJE8P")
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "recomp", "config")
 MAIN_DOL_SHA1 = "3f6d15538f7c3634efb350760ea837e0cb367ac0"  # RCJP8P (docs/DISCOVERY_RCJP8P.md)
 
 MAGICS = [
@@ -191,6 +193,14 @@ def main():
         if dol["sha1"] != MAIN_DOL_SHA1:
             problems.append(f"sys/main.dol is other code (SHA-1 {dol['sha1']}, expected {MAIN_DOL_SHA1}): "
                             "the config's addresses do not apply to it")
+        known = os.path.join(CONFIG, boot[:6].decode("ascii", "replace"), "extract_sha1.txt")
+        if boot[:6] in EXPECT_IDS and os.path.isfile(known):
+            with open(known, encoding="utf-8") as f:
+                want = {w[2].strip(): w[0] for w in (ln.split(None, 2) for ln in f if ln.strip() and ln[0] != "#")}
+            have = {e["path"]: e["sha1"] for e in entries}
+            bad = sorted(p for p in want if p in have and have[p] != want[p])
+            summary["sha1_mismatch"] = len(bad)
+            problems += [f"different content {p} (SHA-1 {have[p]}, expected {want[p]})" for p in bad[:20]]
     print(json.dumps(summary, indent=2))
     if a.manifest:
         os.makedirs(os.path.dirname(os.path.abspath(a.manifest)), exist_ok=True)

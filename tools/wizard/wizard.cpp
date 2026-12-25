@@ -961,7 +961,7 @@ static INT_PTR CALLBACK welcome_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_INITDIALOG:
             set_text(h, IDC_WELCOME_TEXT,
                      L"This wizard builds " T_NAME L" for Windows on this PC from your own copy of the game: the "
-                     L"Wii disc, European (PAL) version " T_ID L" or USA version RCJE8P (new, untested).\n\n"
+                     L"Wii disc, European (PAL) version " T_ID L" or USA version RCJE8P.\n\n"
                      L"This package contains no part of the game - no game files, no keys and nothing made from them. "
                      L"It never decrypts anything: you extract the game's DATA partition yourself, with Dolphin or "
                      L"DolphinTool. Everything else is made here, and nothing is downloaded or uploaded.\n\n"
@@ -1221,7 +1221,7 @@ static string dol_sha1(const wstring& p) {
     return m.sha;
 }
 // checks a game folder: sys\main.dol (one level down is fine), the game ID in sys\boot.bin, main.dol's size and SHA-1
-// (the USA disc must have the same main.dol: every address of the project belongs to that code)
+// (the USA disc has the same main.dol)
 static wstring check_game(const wstring& dir, wstring& root) {
     root = game_root(dir);
     if (root.empty()) {
@@ -1239,8 +1239,8 @@ static wstring check_game(const wstring& dir, wstring& root) {
     if (boot == "RCJE8P" && !g.dolSha.empty()) {
         string usa = dol_sha1(dol);
         if (usa != g.dolSha)
-            return L"This USA disc (RCJE8P) has other program code than the European one (sys\\main.dol SHA-1 " +
-                   widen(usa) + L"), so it cannot be used yet. Please report this to the project.";
+            return L"sys\\main.dol is not the USA disc's (SHA-1 " + widen(usa) +
+                   L"): extract the DATA partition of your disc again (a modified game cannot be used).";
         return {};
     }
     if (g.dolSize && file_size(dol) != g.dolSize)

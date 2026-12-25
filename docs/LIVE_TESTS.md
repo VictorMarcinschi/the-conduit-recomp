@@ -5,10 +5,8 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
-- **A real USA disc (RCJE8P)** (2026-12-24, docs/USA_RCJE8P.md). Needs someone who owns one: the setup must say "its
-  program is identical to the European one" (if it stops with "other program code", note the SHA-1), then
-  menus, a level, movies, a save and a reload. Automated so far only with a simulated USA disc (European files with
-  the game ID changed and `PAL OFF` in `CDGame.txt`).
+- **The USA disc in a window** (2026-12-25, docs/USA_RCJE8P.md). Set up from USA files, then play: menus, movies, a
+  level, a save and a reload. Headless all but the movies were fine with a real disc's files.
 
 - **RecompLauncher by hand** (2026-12-23, docs/PACKAGING.md "RecompLauncher"). In RecompLauncher, add the
   game from the release zip (or `recomplauncher.json` of a local build), choose the extracted DATA partition,
