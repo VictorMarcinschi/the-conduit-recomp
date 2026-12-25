@@ -730,8 +730,8 @@ pass. 04_01 lobby (capture cpprof XFB 2100), 4K, effects off, 13.3 ms: **the 42 
   were in the first host-visible memory type, i.e. system memory: ~21 MB of vertices per frame, and the
   state the shaders read, went over PCIe. Needs resizable BAR (a CPU-visible video heap of 2 GB or
   more); otherwise system memory as before (logged: "vertices and draw state in ...").
-- **Pixel shaders specialised per material** (`WRC_SHADER_SPEC=1`, opt-in until seen live; `sync`: made at
-  once, for checks). gx_uber.frag reads the state that selects code through SB(): specialisation
+- **Pixel shaders specialised per material** (`WRC_SHADER_SPEC=1`, a PC default in windowed runs since live
+  run visspec2, `=0` off; `sync`: made at once, for checks). gx_uber.frag reads the state that selects code through SB(): specialisation
   constants in these pipelines, so the driver drops unused stages, fog, indirect texturing and the alpha
   test's discard. Made on two background threads; a draw uses the uber shader until its own
   pipeline is there. 34-70 materials per level; 03_01: 22,868 of 89,133 draws on the uber shader in the
@@ -748,5 +748,10 @@ pass. 04_01 lobby (capture cpprof XFB 2100), 4K, effects off, 13.3 ms: **the 42 
 So -37 % GPU for +0.7 ms on the CP thread. Pictures at 4K bit-identical with both on and off on five captures
 (04_01, two each of 03_01 and 02_01) and on the 04_01 one with all four ray-traced effects; validation at 3x
 without and with AO + shadows: no messages. Measured on an RTX 5080 only.
+
+Live run visspec2 (03_01, 4K / 60 fullscreen, over 5 minutes of play): "Good"; 59.0-60.0 fps in every 5 s window
+of play, 4.5-10.3 ms GPU per frame, 0 frames never shown, 0 audio underruns. 698 materials by the end,
+in bursts when new areas appear (up to 38,599 draws on the uber shader in 5 s) without a drop in those
+windows. Single long frames would not show in 5 s averages.
 
 Left, in the same frame with both (profiled): world pass ~4.3 ms, copies ~1.9 ms.

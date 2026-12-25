@@ -5,10 +5,6 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
-- **Specialised pixel shaders** (`WRC_SHADER_SPEC=1`, 2026-12-25): stutter when a level starts or new
-  materials appear? Anything flickering as the shaders switch? The renderer line counts draws "still on
-  the uber shader". If it is right: make it a PC default (launcher/main.cpp `apply_pc_defaults`).
-
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines
   show what was loaded. `WRC_PRELOAD=0` turns it off.

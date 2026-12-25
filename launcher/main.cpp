@@ -119,7 +119,8 @@ void start_watchdog(double seconds) {
 // kept bodies added 2026-11-14 after live run livebodies3; frames in flight and presenting each
 // copy when it is made, WRC_FRAME_DEFER=0 / WRC_PRESENT_AT_COPY=0, added 2026-11-14 after live runs
 // visdefer1 / visatcopy1, docs/PERFORMANCE.md; level files in RAM, WRC_PRELOAD=0, added 2026-12-25
-// after live run vispreload1). Ray tracing (WRC_RT_AO / _GI / _SHADOWS / _REFL=1) is
+// after live run vispreload1; pixel shaders per material, WRC_SHADER_SPEC=0, added 2026-12-25 after
+// live run visspec2). Ray tracing (WRC_RT_AO / _GI / _SHADOWS / _REFL=1) is
 // opt-in: a default from 2026-11-12 to 2026-12-24.
 // WRC_PC_DEFAULTS=0 skips them all (console behaviour). Headless runs keep the console defaults
 // so automated checks and measurements stay comparable with earlier runs.
@@ -129,7 +130,7 @@ void apply_pc_defaults(bool headless) {
   static const char* const kDefaults[][2] = {
       {"WRC_FPS", "60"},       {"WRC_RES_SCALE", "auto"}, {"WRC_FULLSCREEN", "1"},
       {"WRC_KEEP_BODIES", "1"}, {"WRC_FRAME_DEFER", "1"}, {"WRC_PRESENT_AT_COPY", "1"},
-      {"WRC_PRELOAD", "1"},
+      {"WRC_PRELOAD", "1"},     {"WRC_SHADER_SPEC", "1"},
   };
   std::string set;
   for (const auto& kv : kDefaults) {

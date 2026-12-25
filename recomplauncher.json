@@ -142,6 +142,14 @@
       ]
     },
     {
+      "id": "shaders", "label": "Shaders per Material", "group": "Advanced", "in": "args",
+      "help": "Builds a faster shader for each material in the background: less work for the graphics card, same picture.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_SHADER_SPEC=0"] }
+      ]
+    },
+    {
       "id": "console", "label": "Wii Mode", "group": "Advanced", "in": "args",
       "help": "Turns every PC addition off at once: 30 fps, native resolution, a window, no ray tracing.",
       "choices": [

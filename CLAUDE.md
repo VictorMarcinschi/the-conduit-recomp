@@ -344,5 +344,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-25: **GPU load -37 % at 4K** in 04_01 (11.0 -> 6.9 ms per frame headless, pictures bit-identical;
   docs/PERFORMANCE.md last section). The EFB copies were only 14 % of the frame; the draws were the cost.
   Vertex / state rings in video memory (default, needs resizable BAR, `WRC_VRAM_RINGS=0` off) and pixel shaders
-  specialised per material in the background (`WRC_SHADER_SPEC=1`, opt-in, live look open). `WRC_GPU_PROFILE=1`
+  specialised per material in the background (`WRC_SHADER_SPEC`, a PC default since live run visspec2, "Good"; `=0` off,
+  launcher setting, setup `-PcOff shaders`). `WRC_GPU_PROFILE=1`
   times each kind of pass in `gxreplay --bench`.
