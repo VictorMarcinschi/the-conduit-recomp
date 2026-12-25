@@ -766,7 +766,7 @@ world pass the same (2.46 / 2.48 ms); new when paused are the full-screen compos
 full-screen passes (0.49 ms each), the menu, and 11 instead of 6 full-size copies tiled for
 guest memory (0.52 against 0.24 ms).
 
-`WRC_IDLE_FPS=20` (or 30; opt-in until seen live): after 30 s in the pause menu with nothing pressed or
+`WRC_IDLE_FPS=20` (or 30; 20 is a PC default in windowed runs, 0 off): after 30 s in the pause menu with nothing pressed or
 moved the engine runs at that rate, through the four values its own settings code stores (case 0x61 of
 FUN_8008BD5C, code bytes checked first); any input or unpausing brings the old rate back at the next poll
 (10 ms). Play and cutscenes are never slowed down.

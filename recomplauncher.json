@@ -150,6 +150,14 @@
       ]
     },
     {
+      "id": "idle", "label": "Slow Down Idle Pause Menu", "group": "Advanced", "in": "args",
+      "help": "Runs the pause menu at 20 fps after 30 seconds without input: less work for the graphics card. Any input ends it.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_IDLE_FPS=0"] }
+      ]
+    },
+    {
       "id": "console", "label": "Wii Mode", "group": "Advanced", "in": "args",
       "help": "Turns every PC addition off at once: 30 fps, native resolution, a window, no ray tracing.",
       "choices": [
