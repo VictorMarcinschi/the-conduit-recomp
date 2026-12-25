@@ -9,7 +9,7 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 | file | what |
 |---|---|
 | `recomplauncher.json` | RecompLauncher's description of the game: input, setup step, start, settings, saves (section below) |
-| `TheConduit.exe` (package only) | `tools/play`: the setup step (`--prepare`) and the program players start; built by make_package |
+| `TheConduit.exe` (package only) | `frontend/`: the launcher (docs/LAUNCHER.md), the setup step (`--prepare`) and the program players start; built by make_package |
 | `setup.exe` (`-WithWizard` only) | the installation and uninstall wizard (`tools/wizard`; not in releases, not in git) |
 | `setup.cmd` | the console alternative: starts `tools\installer\setup.ps1` (arguments passed on) |
 | `tools/installer/setup.ps1` | the setup's 6 steps, each idempotent; with `-Wizard` the wizard's non-interactive engine, with `-Launcher` RecompLauncher's setup step |
@@ -167,7 +167,9 @@ https://recomplauncher.com/schema/recomplauncher.json) says:
   runs without `--game` and rebuilds from that copy. `done`: `build\release\conduit.exe` and
   `build\release\wrc_release_stamp.txt`.
 - **Start** `TheConduit.exe [--set=WRC_NAME=value ...]`: starts `build\release\conduit.exe`; each `--set=` is one
-  `WRC_*` switch for this run (the settings page: display, ray tracing, gameplay, controls, advanced). With
+  `WRC_*` switch for this run (the settings page: display, ray tracing, gameplay, controls, advanced) and wins over
+  the launcher's own `settings.ini` (docs/LAUNCHER.md; keep the two lists in step). RecompLauncher has menus of its
+  own, so a start by it goes straight into the game. With
   `RECOMPLAUNCHER_DATA` set, saves go to `<data>\user` (`saves`: the NAND title folder) and the log to
   `<data>\logs\game.log` (five kept). Exit code 3: not built yet.
 

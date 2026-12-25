@@ -1,0 +1,144 @@
+#include "game.h"
+
+#include <shobjidl.h>
+
+#include <cstdio>
+#include <filesystem>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace fe {
+std::wstring wide(const std::string& s) {
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+  std::wstring w(size_t(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+  return w;
+}
+std::string utf8(const std::wstring& s) {
+  const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+  std::string r(size_t(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n, nullptr, nullptr);
+  return r;
+}
+
+namespace {
+std::string env(const wchar_t* name) {
+  wchar_t b[32768];
+  const DWORD n = GetEnvironmentVariableW(name, b, 32768);
+  return n && n < 32768 ? utf8(std::wstring(b, n)) : std::string();
+}
+}  // namespace
+
+bool exists(const std::string& p) { return GetFileAttributesW(wide(p).c_str()) != INVALID_FILE_ATTRIBUTES; }
+std::wstring quote(const std::string& arg) {
+  const std::wstring a = wide(arg);
+  if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+  std::wstring r = L"\"";
+  size_t bs = 0;
+  for (wchar_t c : a) {
+    if (c == L'\\') { ++bs; continue; }
+    r.append(c == L'"' ? bs * 2 + 1 : bs, L'\\');
+    bs = 0;
+    r += c;
+  }
+  r.append(bs * 2, L'\\');
+  return r + L"\"";
+}
+
+Paths find_paths(const std::string& user) {
+  wchar_t b[32768];
+  const DWORD n = GetModuleFileNameW(nullptr, b, 32768);
+  fs::path dir = fs::path(std::wstring(b, n)).parent_path();
+  // beside the scripts in a release; in build\release while developing
+  for (fs::path d = dir; ; d = d.parent_path()) {
+    if (exists(utf8((d / L"tools/installer/setup.ps1").wstring()))) {
+      dir = d;
+      break;
+    }
+    if (d == d.parent_path()) break;
+  }
+  Paths p;
+  p.root = utf8(dir.wstring());
+  p.game = p.root + "\\build\\release\\conduit.exe";
+  p.disc = p.root + "\\gamedata\\extracted";
+  if (!exists(p.disc + "\\sys\\main.dol") && !exists(p.disc + "\\DATA\\sys\\main.dol")) {  // setup.cmd -InPlace: elsewhere
+    const DWORD m = GetPrivateProfileStringW(L"items", L"game_external", L"", b, 32768, wide(p.root + "\\gamedata\\install_manifest.ini").c_str());
+    if (m && b[1] == L':') p.disc = utf8(std::wstring(b, m));
+  }
+  const std::string data = env(L"RECOMPLAUNCHER_DATA");
+  p.user = !user.empty() ? user : !data.empty() ? data + "\\user" : p.root + "\\userdata";
+  p.logs = !data.empty() ? data + "\\logs" : p.user + "\\logs";
+  return p;
+}
+
+bool game_ready(const Paths& p) { return exists(p.game) && (exists(p.disc + "\\sys\\main.dol") || exists(p.disc + "\\DATA\\sys\\main.dol")); }
+
+bool launch_game(const Paths& p, const std::string& extra, Launch* out, std::string* err) {
+  std::error_code ec;
+  const fs::path logs = fs::path(wide(p.logs));
+  fs::create_directories(logs, ec);
+  for (int i = 4; i >= 1; --i) {  // the last five runs: game.log, game.1.log ... game.4.log
+    const fs::path from = logs / (i == 1 ? L"game.log" : L"game." + std::to_wstring(i - 1) + L".log");
+    if (fs::exists(from, ec)) fs::rename(from, logs / (L"game." + std::to_wstring(i) + L".log"), ec);
+  }
+  out->log = utf8((logs / L"game.log").wstring());
+  std::wstring cmd = quote(p.game) + L" --gamedata " + quote(p.disc) + L" --user " + quote(p.user) + L" --log " + quote(out->log) + wide(extra);
+  STARTUPINFOW si{sizeof si};
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(wide(p.game).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, wide(p.root).c_str(), &si, &pi)) {
+    *err = "Windows could not start " + p.game + " (error " + std::to_string(GetLastError()) + ").";
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  out->process = pi.hProcess;
+  out->pid = pi.dwProcessId;
+  return true;
+}
+
+std::string exit_reason(const Launch& l, DWORD code) {
+  std::string last;
+  if (FILE* f = _wfopen(wide(l.log).c_str(), L"rb")) {  // the last line that says what went wrong
+    char b[1024];
+    while (std::fgets(b, sizeof b, f)) {
+      const std::string s = b;
+      size_t i = s.find("] ERR ");
+      if (i != std::string::npos) i += 6;
+      if (i == std::string::npos) continue;
+      const std::string m = s.substr(i, s.find_last_not_of("\r\n") + 1 - i);
+      if (m.rfind("CRASH", 0) == 0) { last = m; break; }
+      if (m.empty() || m[0] == ' ' || m.rfind("---", 0) == 0 || m.rfind("exiting", 0) == 0) continue;  // state dumps
+      last = m;
+    }
+    std::fclose(f);
+  }
+  char c[32];
+  std::snprintf(c, sizeof c, code > 0xFFFF ? "0x%08lX" : "%lu", (unsigned long)code);
+  return (last.empty() ? std::string("exit code ") + c : last) + ". Details: " + l.log;
+}
+
+bool pick_folder(HWND owner, const char* title, std::string* out) {
+  bool ok = false;
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  IFileOpenDialog* d = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
+    DWORD o = 0;
+    d->GetOptions(&o);
+    d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    d->SetTitle(wide(title).c_str());
+    IShellItem* it = nullptr;
+    if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&it))) {
+      PWSTR w = nullptr;
+      if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &w))) {
+        *out = utf8(w);
+        CoTaskMemFree(w);
+        ok = true;
+      }
+      it->Release();
+    }
+    d->Release();
+  }
+  if (SUCCEEDED(co)) CoUninitialize();
+  return ok;
+}
+}  // namespace fe

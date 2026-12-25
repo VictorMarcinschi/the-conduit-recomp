@@ -6,7 +6,7 @@ on the first start; without it, setup.cmd does the same in a console.
 
 From the committed source tree (git archive HEAD; commit first: what is not committed is not packaged), without
 CLAUDE.md, this script and docs\images (screenshots of the running game). INSTALL.txt goes to the top, VERSION.txt
-gets the version, revision and date, and TheConduit.exe (tools\play) is built from the packaged source at -j 3 and
+gets the version, revision and date, and TheConduit.exe (the launcher, frontend\) is built from the packaged source at -j 3 and
 below-normal priority (static C runtime, our own code only). setup.exe (the wizard, tools\wizard) only with
 -WithWizard. MANIFEST.txt lists every packaged file with its size (the uninstaller removes exactly those).
 
@@ -22,7 +22,7 @@ The package is for people with their own disc: it never contains game data.
   -WithWizard   also builds setup.exe, the installation wizard (not in releases: RecompLauncher takes portable zips
                 only, and TheConduit.exe --prepare with setup.cmd cover the setup)
   -SelfTest     also checks the refusal: a scratch copy of the package with planted files must be refused
-The package always holds TheConduit.exe (tools\play, the program recomplauncher.json starts) and recomplauncher.json
+The package always holds TheConduit.exe (frontend\, the launcher and the program recomplauncher.json starts) and recomplauncher.json
 at its top, built from the packaged source with Visual Studio (docs/PACKAGING.md "RecompLauncher").
 #>
 param([string]$Version = '', [switch]$WithWizard, [switch]$SkipWizard, [switch]$SelfTest)
@@ -82,7 +82,7 @@ function Build-Tool([string]$src, [string]$exeName, [string]$dest) {
     Remove-Item -Recurse -Force $b, $cmdFile, $log, "$log.err"
     Write-Host ("{0}: {1:N0} KB" -f $dest, ((Get-Item (Join-Path $dir $dest)).Length / 1KB))
 }
-Build-Tool 'tools\play' 'TheConduit.exe' 'TheConduit.exe'
+Build-Tool 'frontend' 'TheConduit.exe' 'TheConduit.exe'
 if ($WithWizard) { Build-Tool 'tools\wizard' 'conduit-setup.exe' 'setup.exe' }
 if (-not (Test-Path -LiteralPath (Join-Path $dir 'recomplauncher.json'))) { throw 'recomplauncher.json is missing at the top of the package' }
 

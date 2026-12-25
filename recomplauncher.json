@@ -104,6 +104,24 @@
       ]
     },
     {
+      "id": "prompts", "label": "Button Pictures", "group": "Controls", "in": "args",
+      "help": "The game's hints show your keys or your controller's buttons, or the Wii Remote's as on the disc. F1 shows all controls while you play.",
+      "choices": [
+        { "label": "Wii Remote", "args": [] },
+        { "label": "My Controls", "args": ["--set=WRC_PROMPTS=1"] }
+      ]
+    },
+    {
+      "id": "prompts_device", "label": "Pictures For", "group": "Controls", "in": "args",
+      "help": "With My Controls: Automatic follows whatever you used last.",
+      "choices": [
+        { "label": "Automatic", "args": [] },
+        { "label": "Keyboard and Mouse", "args": ["--set=WRC_PROMPTS_DEVICE=keyboard"] },
+        { "label": "Xbox", "args": ["--set=WRC_PROMPTS_DEVICE=xbox"] },
+        { "label": "PlayStation", "args": ["--set=WRC_PROMPTS_DEVICE=playstation"] }
+      ]
+    },
+    {
       "id": "aim", "label": "Mouse Aim", "group": "Controls", "in": "args",
       "help": "Direct: the crosshair stays in the centre and the mouse turns the view. Pointer: the Wii Remote's way.",
       "choices": [

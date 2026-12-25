@@ -614,10 +614,12 @@ if (-not (Test-Path $icon) -and (Test-Path $bnr)) {
     catch { Note "no shortcut icon from the banner ($($_.Exception.Message)); the shortcuts use the program's own" }
 }
 if (Test-Path $icon) { Record 'items' 'icon' (Rel $icon) }
-# what the shortcuts start: the game itself, or play.cmd (minimised) when PC additions are turned off
+# what the shortcuts start: the launcher (the game itself where there is none), or play.cmd (minimised) when PC additions are turned off
 if ($envLines) {
     $target = Join-Path $env:SystemRoot 'System32\cmd.exe'
     $targetArgs = "/c `"$play`""
+} elseif (Test-Path ($menu = Join-Path $Repo 'TheConduit.exe')) {  # the launcher: settings, controls, play
+    $target = $menu; $targetArgs = "--user `"$User`""
 } else { $target = $Exe; $targetArgs = $runArgs }
 # (the wizard makes the shortcuts on its Ready page, from these)
 Mark "RESULT exe $Exe"
@@ -648,7 +650,7 @@ Write-Host 'Setup complete. The Conduit is ready.' -ForegroundColor Green
 if ($Launcher) { Say 'Start it from RecompLauncher (or TheConduit.exe / play.cmd in this folder).' }
 else { Say 'Start it with the "The Conduit" shortcut (or play.cmd in this folder).' }
 Say '  - Keyboard and mouse (WASD, mouse aim) or an Xbox controller; INSTALL.txt lists the keys.'
-Say '  - F11 or Alt+Enter: window / fullscreen.   F1: show the mouse pointer.   F6 / F7 / F8: ray-traced extras on / off (when the game was started with them).'
+Say '  - F11 or Alt+Enter: window / fullscreen.   F1: the controls.   F2: free the mouse.   F6 / F7 / F8: ray-traced extras on / off (when the game was started with them).'
 Say "Your saves are in $User; your game files in $game. Never share these folders."
 Set-Content -LiteralPath $ReleaseStamp -Value (Release-Stamp) -Encoding UTF8
 Mark 'DONE'

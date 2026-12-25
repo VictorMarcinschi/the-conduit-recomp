@@ -43,7 +43,9 @@ INSTALLING
    gamedata\extracted, checks every file (size and SHA-1), recompiles the game's code and builds the game
    (5 to 15 minutes in all; the PC stays usable). Its settings page has the PC additions.
 
-   Without a launcher: setup.cmd -GameFolder "<your extracted folder>" does the same in a console
+   With TheConduit.exe alone: start it, choose Set Up and select your extracted folder. It does the same.
+
+   In a console: setup.cmd -GameFolder "<your extracted folder>" does the same in a console
    (add -InPlace to read the files where they are). If anything stops it, it says what to do; run it again
    and it continues where it stopped.
 
@@ -54,29 +56,31 @@ INSTALLING
 PLAYING
 -------
 
-Start it from RecompLauncher, with TheConduit.exe in this folder, or with the "The Conduit" shortcut / play.cmd
-that setup.cmd makes.
+Start it from RecompLauncher, or with TheConduit.exe in this folder: its menu has Play, Settings and Controls
+(kept in userdata\settings.ini). setup.cmd also makes a "The Conduit" shortcut and play.cmd.
 
 Keyboard and mouse (the crosshair stays centred; the mouse turns the view):
     W A S D            move                       Space / Enter      jump, confirm
     mouse              aim, turn                  left mouse         shoot (menus: select)
     right mouse        zoom / scope (menus: back) Ctrl               crouch
-    R                  reload / pick up           E                  pick up (ammo crates: Enter)
+    R                  reload / pick up (hold)    E                  use: open crates, pick up
     Q                  next weapon                4                  next grenade
     G                  throw a grenade            middle mouse       melee
     Shift              the ASE                    1                  target lock
     Alt                spin 180                   Esc                pause / back
     Tab                score (multiplayer)
-An Xbox controller works too: left stick move, right stick aim, right trigger shoot, A jump.
+An Xbox controller works too: left stick move, right stick aim, right trigger shoot, A jump. So does a
+PlayStation controller. Every key and button can be changed on the launcher's Controls page.
 
 Window keys:
     F11, Alt+Enter     window / fullscreen
-    F1                 show or hide the mouse pointer
+    F1                 show or hide the controls (left stick click on a controller)
+    F2                 free or capture the mouse
     F6 / F7 / F8       ray-traced ambient occlusion / bounce light / shadows on or off
                        (when the game was started with them, see below)
 
 PC additions: the game starts with 60 fps, a resolution fit to your display, fullscreen.
-Ray tracing is off by default. Each can be changed on RecompLauncher's settings page, or by a line in play.cmd (README.md lists the WRC_* switches):
+Ray tracing is off by default. Each can be changed on the settings page of TheConduit.exe or RecompLauncher, or by a line in play.cmd (README.md lists the WRC_* switches):
     set WRC_FPS=30   set WRC_RES_SCALE=1   set WRC_FULLSCREEN=0   set WRC_KEEP_BODIES=0
     or all at once:  set WRC_PC_DEFAULTS=0
     ray tracing on:  set WRC_RT_AO=1   set WRC_RT_GI=1 (needs WRC_RT_AO=1)   set WRC_RT_SHADOWS=1
