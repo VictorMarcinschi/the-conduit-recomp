@@ -404,16 +404,6 @@ void key_icon(Ctx& k, Box b, uint32_t c, bool lit = false) {
   const std::wstring w = short_key(c);
   keycap(k, fit(b, w.size() <= 1 ? 1.0f : std::min(1.7f, 0.75f + 0.2f * float(w.size()))), w.c_str(), Style{}, lit);
 }
-// What an action is bound to on a device, drawn into the box; false: nothing.
-bool action_icon(Ctx& k, Box b, int action, int dev, bool lit = false) {
-  const wrc::input::Binding& bd = wrc::input::binding(action);
-  const uint32_t c = dev == kKeyboard ? (bd.key[0] ? bd.key[0] : bd.key[1]) : (bd.pad[0] ? bd.pad[0] : bd.pad[1]);
-  if (!c) return false;
-  if (dev == kKeyboard) key_icon(k, b, c, lit);
-  else pad_button(k, b, c, dev == kPlayStation, Style{});
-  return true;
-}
-
 // Four keys as they lie on the keyboard: up, left, down, right.
 void four_keys(Ctx& k, const uint32_t (&c)[4]) {
   const float s = 10.4f, x = 16.0f, y = 10.0f;
@@ -427,35 +417,15 @@ void four_keys(Ctx& k, const uint32_t (&c)[4]) {
 void draw(Ctx& k, int kind, int dev, bool play) {
   using namespace wrc::input;
   const bool kb = dev == kKeyboard, ps = dev == kPlayStation;
-  const Box b{0.75f, 0.75f, 31.25f, 31.25f};
-  if (!play && (kind == kA || kind == kB || kind == kMinus)) {  // the menus' own inputs (input.cpp)
-    if (!kb) pad_button(k, b, kind == kA ? kPadA : kind == kB ? kPadB : kPadX, ps, Style{});
-    else key_icon(k, b, kind == kA ? kMouseBase : kind == kB ? kMenuBackKey : kMenuMinusKey);
-    return;
-  }
-  switch (kind) {
-    case kA: action_icon(k, b, kActJump, dev); break;
-    case kB: action_icon(k, b, kActShoot, dev); break;
-    case kOne: action_icon(k, b, kActScore, dev); break;
-    case kTwo: action_icon(k, b, kActPause, dev); break;
-    case kPlus: action_icon(k, b, kActAse, dev); break;
-    case kPlusLit: action_icon(k, b, kActAse, dev, true); break;
-    case kMinus: action_icon(k, b, kActReload, dev); break;
-    case kZ: action_icon(k, b, kActLock, dev); break;
-    case kC: action_icon(k, b, kActCrouch, dev); break;
-    case kDpad:
-      if (kb) four_keys(k, {VK_UP, VK_LEFT, VK_DOWN, VK_RIGHT});
-      else dpad(k, b, 0, Style{});
-      break;
-    case kStick:
-      if (kb) four_keys(k, {binding(kActForward).key[0], binding(kActLeft).key[0], binding(kActBackward).key[0], binding(kActRight).key[0]});
-      else stick(k, 16, 16, 15.2f, ps ? L"L" : L"LS", Style{});
-      break;
-    default: {  // the motions: the remote's are melee, the Nunchuk's a grenade (input.cpp shakes them)
-      action_icon(k, {10, 10, 54, 54}, kind == kSwing || kind == kThrust ? kActMelee : kActGrenade, dev);
-      break;
-    }
-  }
+  const bool motion = kPic[kind].size == 64;
+  const Box b = motion ? Box{10, 10, 54, 54} : Box{0.75f, 0.75f, 31.25f, 31.25f};
+  const Shown s = shown_inputs(kind, dev, play);
+  if (kind == kDpad && !kb) return dpad(k, b, 0, Style{});
+  if (kind == kStick && !kb) return stick(k, 16, 16, 15.2f, ps ? L"L" : L"LS", Style{});
+  if (s.n == 4) return four_keys(k, s.c);
+  if (!s.c[0]) return;
+  if (kb) key_icon(k, b, s.c[0], kind == kPlusLit);
+  else pad_button(k, b, s.c[0], ps, Style{});
 }
 
 Icon render(int kind, int dev, bool play) {
@@ -533,6 +503,39 @@ void set_sources(int (*device)(), bool (*gameplay)()) {
 
 const char* kind_name(int kind) { return kind >= 0 && kind < kKinds ? kPic[kind].name : "?"; }
 const char* device_name(int dev) { return dev >= 0 && dev < kDevices ? kDeviceName[dev] : "?"; }
+
+Shown shown_inputs(int kind, int dev, bool play) {
+  using namespace wrc::input;
+  const bool kb = dev == kKeyboard;
+  auto of = [&](int action) {  // what the action's button is on, in this mode
+    const Binding& d = play ? binding(action) : menu_binding(action);
+    const uint32_t* c = kb ? d.key : d.pad;
+    return c[0] ? c[0] : c[1];
+  };
+  if (!play && kind == kA) return {{kb ? kMouseBase : uint32_t(kPadA)}};  // the menus' own inputs (input.cpp)
+  if (!play && kind == kB) return {{kb ? kMenuBackKey : uint32_t(kPadB)}};
+  if (!play && kind == kMinus) return {{kb ? kMenuMinusKey : uint32_t(kPadX)}};
+  switch (kind) {
+    case kA: return {{of(kActJump)}};
+    case kB: return {{of(kActShoot)}};
+    case kOne: return {{of(kActScore)}};
+    case kTwo: return {{of(kActPause)}};
+    case kPlus:
+    case kPlusLit: return {{of(kActAse)}};
+    case kMinus: return {{of(kActReload)}};
+    case kZ: return {{of(kActLock)}};
+    case kC: return {{of(kActCrouch)}};
+    case kDpad:
+      if (kb) return {{VK_UP, VK_LEFT, VK_DOWN, VK_RIGHT}, 4};
+      return {{kPadUp, kPadLeft, kPadDown, kPadRight}, 4};
+    case kStick:
+      if (kb) return {{of(kActForward), of(kActLeft), of(kActBackward), of(kActRight)}, 4};
+      return {};
+    case kSwing:  // the motions: the remote's are melee, the Nunchuk's a grenade (input.cpp shakes them)
+    case kThrust: return {{of(kActMelee)}};
+    default: return {{of(kActGrenade)}};
+  }
+}
 
 const Icon& icon(int kind, int dev, bool play) {
   std::lock_guard<std::mutex> lk(g_mutex);

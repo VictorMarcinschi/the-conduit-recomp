@@ -7,6 +7,7 @@
 //   "T1-T2:px=0.3" / "py=0.6" pointer (0..1), "T1-T2:shake" / "ncshake" motion,
 //   "T1-T2:mx=4" / "my=-2" mouse motion in counts per 10 ms poll (direct aim tests).
 //   Buttons: a b 1 2 plus minus home up down left right c z, e (the E key: A at a use prompt, else minus).
+//   "T:key=1" / "T:pad=LT": a key or controller button by its name in bindings.h, through the bindings in force.
 #include "input/input.h"
 
 #include <windows.h>
@@ -25,6 +26,7 @@
 
 #include "core/log.h"
 #include "cpu/guest.h"
+#include "gpu/prompts.h"
 #include "input/bindings.h"
 #include "input/controls_overlay.h"
 #include "input/pads.h"
@@ -50,6 +52,7 @@ struct ScriptItem {
   uint32_t buttons = 0;  // core | virtual bits
   int axis = -1;         // 0 sx, 1 sy, 2 px, 3 py, 4 mx, 5 my
   float value = 0;
+  uint32_t key = 0, pad = 0;  // an input of bindings.h
 };
 
 bool g_devices = false;
@@ -154,12 +157,14 @@ void parse_script(const char* s) {
     size_t eq = what.find('=');
     if (eq != std::string::npos) {
       std::string ax = what.substr(0, eq);
+      if (ax == "key") it.key = key_code(what.substr(eq + 1));
+      if (ax == "pad") it.pad = pad_code(what.substr(eq + 1));
       it.axis = ax == "sx" ? 0 : ax == "sy" ? 1 : ax == "px" ? 2 : ax == "py" ? 3 : ax == "mx" ? 4 : ax == "my" ? 5 : -1;
       it.value = float(std::atof(what.c_str() + eq + 1));
     } else {
       it.buttons = button_bits(what);
     }
-    if (!it.buttons && it.axis < 0) {
+    if (!it.buttons && it.axis < 0 && !it.key && !it.pad) {
       log_write(LogLevel::Warn, "input: pad script item '%s' not understood", item.c_str());
       continue;
     }
@@ -203,6 +208,77 @@ struct Latch {
     return play;
   }
 };
+
+// Keys, mouse buttons and controller buttons -> the remote's buttons (core | virtual bits) and the stick, for the
+// mode in force. Down(code) says whether a key is down. No other state than the latches: --selftest menus calls it.
+struct MapState {
+  Latch esc, back, pause_key[2], pause_pad[2];
+};
+template <class Down>
+uint32_t map_inputs(MapState& st, Down kd, uint32_t pw, bool play, float mv[2]) {
+  uint32_t b = 0;
+  const bool esc_play = st.esc.update(kd(VK_ESCAPE), play), back_play = st.back.update((pw & kPadB) != 0, play);
+  const Binding& pause = binding(kActPause);
+  for (int i = 0; i < 2; ++i) {
+    const bool k = kd(pause.key[i]), p = (pw & pause.pad[i]) != 0;
+    const bool kp = st.pause_key[i].update(k, play), pp = st.pause_pad[i].update(p, play);
+    // Start (or another key than the menus' own) also leaves the pause menu, as Wii 2 does.
+    if (k && (kp || !menu_own_key(pause.key[i]))) b |= kTwo;
+    if (p && (pp || !menu_own_pad(pause.pad[i]))) b |= kTwo;
+  }
+  auto held = [&](int a) {
+    const Binding& d = binding(a);
+    for (int i = 0; i < 2; ++i) {
+      // Esc and pad B count for an action only when they went down in gameplay, and then until they go up.
+      if (kd(d.key[i]) && (d.key[i] == VK_ESCAPE ? esc_play : play)) return true;
+      if ((pw & d.pad[i]) && (d.pad[i] == kPadB ? back_play : play)) return true;
+      if (!play && (kd(menu_binding(a).key[i]) || (pw & menu_binding(a).pad[i]))) return true;
+    }
+    return false;
+  };
+  if (play) {
+    if (held(kActShoot)) b |= kB;
+    if (held(kActJump)) b |= kA;
+    if (held(kActZoom)) b |= kDown;
+    if (held(kActSpin)) b |= kUp;
+    if (held(kActNextWeapon)) b |= kRight;
+    if (held(kActNextGrenade)) b |= kLeft;
+  } else {  // point and confirm, right button back
+    if (kd(kMouseBase) || kd(VK_RETURN) || kd(VK_SPACE) || (pw & kPadA)) b |= kA;
+    if (kd(kMouseBase + 1)) b |= kB;
+    if (kd(VK_BACK) || (pw & kPadX)) b |= kMinus;
+    if (pw & kPadUp) b |= kUp;
+    if (pw & kPadRight) b |= kRight;
+    if (pw & kPadDown) b |= kDown;
+    if (pw & kPadLeft) b |= kLeft;
+    // 1-4 are the D-pad beside the arrow keys, unless an action's button is on them (1: target lock, Z).
+    static constexpr uint32_t kDigit[4] = {kUp, kRight, kDown, kLeft};
+    for (uint32_t i = 0; i < 4; ++i)
+      if (kd('1' + i) && !menu_action_key('1' + i)) b |= kDigit[i];
+  }
+  if (kd(VK_ESCAPE) && !esc_play) b |= kB;
+  if ((pw & kPadB) && !back_play) b |= kB;
+  // The arrow keys are the D-pad everywhere unless an action has them.
+  static const struct {
+    uint32_t vk, bit;
+  } kArrow[] = {{VK_UP, kUp}, {VK_RIGHT, kRight}, {VK_DOWN, kDown}, {VK_LEFT, kLeft}};
+  for (const auto& ar : kArrow)
+    if (kd(ar.vk) && (!play || !bound_key(ar.vk))) b |= ar.bit;
+  if (held(kActLock)) b |= kVZ;
+  if (held(kActCrouch)) b |= kVC;
+  if (held(kActAse)) b |= kPlus;
+  if (held(kActScore)) b |= kOne;
+  if (!play && held(kActPause)) b |= kTwo;
+  if (held(kActReload)) b |= kMinus;
+  if (held(kActUse)) b |= kVUse;  // A at a use prompt, else Minus (resolved in input_poll)
+  if (held(kActMelee)) b |= kVShake;
+  if (held(kActGrenade)) b |= kVNcShake;
+  if (held(kActForward)) mv[1] += 1;
+  if (held(kActBackward)) mv[1] -= 1;
+  if (held(kActLeft)) mv[0] -= 1;
+  if (held(kActRight)) mv[0] += 1;
+  return b;
+}
 
 uint8_t stick_byte(float v) {  // -1..1 -> nunchuk stick byte (centre 0x80, range about +-0x60)
   v = std::fmax(-1.0f, std::fmin(1.0f, v));
@@ -448,6 +524,65 @@ void pad_system(uint32_t w) {
 }
 }  // namespace
 
+#if WRC_HAVE_VULKAN
+// Every button picture names an input (gpu/prompts.h): pressed in the mode it is shown in, that input must send the
+// picture's own button and nothing else. In menus for the defaults and for changed bindings, in gameplay for the defaults.
+int selftest_menus() {
+  static const struct {
+    const char *what, *keys, *pad;
+  } kSets[] = {{"defaults", nullptr, nullptr},
+               {"lock moved", "lock=Z", "lock=LB,melee=LT"},
+               {"lock on a menu input", "lock=Mouse2,zoom=1", "lock=B,crouch=LT"},
+               {"lock unbound", "lock=none", "lock=none"},
+               {"arrows walk, digits act", "forward=UpArrow,backward=DownArrow,left=LeftArrow,right=RightArrow,crouch=2,next_weapon=Q,ase=3,zoom=Mouse2",
+                "ase=Y,crouch=RS"},
+               {"everything on menu inputs", "crouch=Space,jump=J,melee=Backspace,pause=Enter,score=Mouse2,zoom=X",
+                "crouch=X,reload=Y,score=Up,spin=Back,pause=Down,zoom=Start,melee=Left,next_grenade=LB"}};
+  struct Want {
+    const char* name;
+    uint32_t bits;
+  };
+  static const Want kWant[] = {{"A", kA}, {"B", kB}, {"1", kOne}, {"2", kTwo}, {"plus", kPlus}, {"plus_lit", kPlus}, {"minus", kMinus},
+                               {"z", kVZ}, {"c", kVC}, {"swing", kVShake}, {"thrust", kVShake}, {"nc_shake", kVNcShake}, {"nc_twist", kVNcShake}};
+  static const uint32_t kPadDir[4] = {kUp, kLeft, kDown, kRight};  // Shown's order
+  static const float kStickDir[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+  int bad = 0, checked = 0;
+  for (const auto& set : kSets) {
+    bindings_override(set.keys, set.pad);
+    for (int play = 0; play < (set.keys ? 1 : 2); ++play)
+      for (int dev = 0; dev < kDevices; ++dev)
+        for (int kind = 0; kind < gpu::prompts::kinds(); ++kind) {
+          const std::string name = gpu::prompts::kind_name(kind);
+          const bool dpad = name == "dpad", stick = name == "stick";
+          if (stick && dev != kDeviceKeyboard) continue;  // the controller's own stick
+          const gpu::prompts::Shown s = gpu::prompts::shown_inputs(kind, dev, play != 0);
+          for (int i = 0; i < s.n; ++i) {
+            uint32_t want = 0, got = 0;
+            if (dpad) want = kPadDir[i];
+            for (const Want& w : kWant)
+              if (name == w.name) want = w.bits;
+            float mv[2] = {0, 0};
+            if (const uint32_t c = s.c[i]) {
+              MapState st;
+              got = map_inputs(st, [&](uint32_t code) { return dev == kDeviceKeyboard && code == c; }, dev == kDeviceKeyboard ? 0 : c, play != 0, mv);
+            }
+            const bool ok = s.c[i] && got == want && mv[0] == (stick ? kStickDir[i][0] : 0) && mv[1] == (stick ? kStickDir[i][1] : 0);
+            const std::string in = dev == kDeviceKeyboard ? key_name(s.c[i]) : pad_name(s.c[i], dev - 1);
+            ++checked;
+            bad += !ok;
+            if (!ok || name == "z")
+              log_write(ok ? LogLevel::Info : LogLevel::Error, "menus self-test: %s, %s, %s: picture %s shows %s, which sends %05X stick %g %g%s",
+                        set.what, play ? "gameplay" : "menus", gpu::prompts::device_name(dev), name.c_str(), in.empty() ? "nothing" : in.c_str(),
+                        got, mv[0], mv[1], ok ? "" : " (WRONG)");
+          }
+        }
+  }
+  bindings_override(std::getenv("WRC_KEYS"), std::getenv("WRC_PAD"));
+  log_write(bad ? LogLevel::Error : LogLevel::Info, "menus self-test: %s (%d inputs checked, %d wrong)", bad ? "FAIL" : "PASS", checked, bad);
+  return bad;
+}
+#endif
+
 int last_device() { return g_last_device.load(); }
 bool in_gameplay() { return g_gameplay.load(); }
 
@@ -584,73 +719,15 @@ void input_poll(RemoteState& st) {
     if (pw || lx || ly || stick_rx || stick_ry) used(ps.style == kStylePlayStation ? kDevicePlayStation : kDeviceXbox);
     pad_system(pw);
 
-    static Latch esc_l, back_l, pause_key_l[2], pause_pad_l[2];
-    const Binding& pause = binding(kActPause);
+    static MapState map;
+    float mv[2] = {0, 0};
     const bool foc = g_focused.load();
-    auto kd = [&](uint32_t code) { return foc && key_down(code); };
-    const bool esc_play = esc_l.update(kd(VK_ESCAPE), play), back_play = back_l.update((pw & kPadB) != 0, play);
-    bool pausing = false;
-    for (int i = 0; i < 2; ++i) {
-      const bool k = kd(pause.key[i]), p = (pw & pause.pad[i]) != 0;
-      const bool kp = pause_key_l[i].update(k, play), pp = pause_pad_l[i].update(p, play);
-      // Start (or another key than the menus' own) also leaves the pause menu, as Wii 2 does.
-      pausing |= k && (kp || pause.key[i] != VK_ESCAPE);
-      pausing |= p && (pp || pause.pad[i] != kPadB);
-    }
-    // Is an input one of the menus' own?
-    auto menu_key = [](uint32_t c) {
-      return c == kMouseBase || c == kMouseBase + 1 || c == VK_RETURN || c == VK_SPACE || c == VK_ESCAPE || c == VK_BACK ||
-             (c >= VK_LEFT && c <= VK_DOWN) || (c >= '1' && c <= '4');
-    };
-    constexpr uint32_t kMenuPad = kPadA | kPadB | kPadX | kPadUp | kPadDown | kPadLeft | kPadRight;
-    auto held = [&](int a) {
-      const Binding& d = binding(a);
-      for (int i = 0; i < 2; ++i) {
-        const uint32_t k = d.key[i], p = d.pad[i];
-        // Esc and pad B count for an action only when they went down in gameplay.
-        if (kd(k) && (k == VK_ESCAPE ? esc_play : play || !menu_key(k))) return true;
-        if ((pw & p) && (p == kPadB ? back_play : play || !(p & kMenuPad))) return true;
-      }
-      return false;
-    };
-    if (pausing) b |= kTwo;
-    if (play) {
-      if (held(kActShoot)) b |= kB;
-      if (held(kActJump)) b |= kA;
-      if (held(kActLock)) b |= kVZ;
-      if (held(kActZoom)) b |= kDown;
-      if (held(kActSpin)) b |= kUp;
-      if (held(kActNextWeapon)) b |= kRight;
-      if (held(kActNextGrenade)) b |= kLeft;
-    } else {  // point and confirm, right button back
-      if (kd(kMouseBase) || kd(VK_RETURN) || kd(VK_SPACE) || (pw & kPadA)) b |= kA;
-      if (kd(kMouseBase + 1)) b |= kB;
-      if (kd(VK_BACK) || (pw & kPadX)) b |= kMinus;
-      if (kd('1') || (pw & kPadUp)) b |= kUp;
-      if (kd('2') || (pw & kPadRight)) b |= kRight;
-      if (kd('3') || (pw & kPadDown)) b |= kDown;
-      if (kd('4') || (pw & kPadLeft)) b |= kLeft;
-    }
-    if (kd(VK_ESCAPE) && !esc_play) b |= kB;
-    if ((pw & kPadB) && !back_play) b |= kB;
-    // The arrow keys are the D-pad everywhere unless an action has them.
-    static const struct {
-      uint32_t vk, bit;
-    } kArrow[] = {{VK_UP, kUp}, {VK_RIGHT, kRight}, {VK_DOWN, kDown}, {VK_LEFT, kLeft}};
-    for (const auto& ar : kArrow)
-      if (kd(ar.vk) && (!play || !bound_key(ar.vk))) b |= ar.bit;
-    if (held(kActCrouch)) b |= kVC;
-    if (held(kActAse)) b |= kPlus;
-    if (held(kActScore)) b |= kOne;
-    if (held(kActReload)) b |= kMinus;
-    if (held(kActUse)) b |= kVUse;  // A at a use prompt, else Minus (resolved below)
-    const bool melee = held(kActMelee), grenade = held(kActGrenade);
-
-    bool moving = false;
-    if (held(kActForward)) sy += 1, moving = true;
-    if (held(kActBackward)) sy -= 1, moving = true;
-    if (held(kActLeft)) sx -= 1, moving = true;
-    if (held(kActRight)) sx += 1, moving = true;
+    const uint32_t m = map_inputs(map, [&](uint32_t code) { return foc && key_down(code); }, pw, play, mv);
+    b |= m & ~kVNcShake;
+    const bool grenade = (m & kVNcShake) != 0;
+    bool moving = mv[0] != 0 || mv[1] != 0;
+    sx += mv[0];
+    sy += mv[1];
     if (lx || ly) {
       sx = lx;
       sy = ly;
@@ -662,7 +739,6 @@ void input_poll(RemoteState& st) {
         (moving || (g_mouse_buttons.load() & 3)))
       g_cap_req = 1;
 
-    if (melee) b |= kVShake;
     // Grenade: one throw per press (a fixed 0.25 s Nunchuk shake), not a shake while held.
     static bool grenade_was = false;
     static uint64_t grenade_until = 0;
@@ -739,6 +815,20 @@ void input_poll(RemoteState& st) {
   if (!g_devices) {  // headless: the mode is still followed (logged), so runs can check it
     bool want = game_wants_play();
     if (want != g_gameplay.load()) set_mode(want);
+    static const bool script_inputs = std::any_of(g_script.begin(), g_script.end(), [](const ScriptItem& i) { return i.key || i.pad; });
+    if (script_inputs) {  // the script's keys and controller buttons take the players' way
+      static MapState map;
+      uint32_t pw = 0;
+      auto now = [&](const ScriptItem& i) { return t >= i.t0 && t < i.t1; };
+      for (const auto& i : g_script)
+        if (now(i)) pw |= i.pad;
+      float mv[2] = {0, 0};
+      b |= map_inputs(map, [&](uint32_t code) {
+        return code && std::any_of(g_script.begin(), g_script.end(), [&](const ScriptItem& i) { return i.key == code && now(i); });
+      }, pw, want, mv);
+      sx += mv[0];
+      sy += mv[1];
+    }
   }
   // E (kVUse): A while a use prompt is up in gameplay (ammo crate, "to interact"), else Minus. The
   // meaning is fixed when the key goes down: opening the crate clears the prompt while E is held,

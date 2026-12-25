@@ -14,6 +14,7 @@ void input_init(bool devices);  // devices = false: script only
 // The device the player used last: its button pictures (gpu/prompts.h) and its page of the controls (F1).
 enum Device { kDeviceKeyboard = 0, kDeviceXbox = 1, kDevicePlayStation = 2, kDevices = 3 };
 int last_device();
+int selftest_menus();  // every button picture's input sends that button
 bool in_gameplay();  // gameplay bindings in force (false: the menus' own)
 
 // Window thread (launcher/window.cpp).

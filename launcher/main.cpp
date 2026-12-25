@@ -219,6 +219,7 @@ int main(int argc, char** argv) {
     if (opt.selftest == "pads") return wrc::input::selftest_pads();
     if (opt.selftest == "controls") return wrc::input::selftest_controls(dir);
 #if WRC_HAVE_VULKAN
+    if (opt.selftest == "menus") return wrc::input::selftest_menus();
     if (opt.selftest == "prompts") return wrc::gpu::prompts::selftest(dir.c_str());
 #endif
     wrc::fatal("unknown self-test '%s'", opt.selftest.c_str());

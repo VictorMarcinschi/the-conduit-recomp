@@ -85,15 +85,52 @@ bool parse_inputs(const std::string& v, bool pad, uint32_t out[2]) {
   return ok;
 }
 
+// The menu side of the table (bindings.h, menu_binding).
+constexpr bool kept_in_menus(int a) { return a <= kActRight || (a >= kActCrouch && a <= kActAse) || a == kActScore || a == kActPause; }
+constexpr bool needed_in_menus(int a) { return kept_in_menus(a) && a != kActReload && a != kActUse; }  // Minus: Backspace / X
+
 struct Table {
-  Binding b[kActions];
-  Table() {
+  Binding b[kActions], menu[kActions];
+  void build_menu() {
+    auto side = [](Binding& x, int pad) -> uint32_t* { return pad ? x.pad : x.key; };
+    for (int pad = 0; pad < 2; ++pad) {
+      for (int a = 0; a < kActions; ++a) {
+        uint32_t* m = side(menu[a], pad);
+        m[0] = m[1] = 0;
+        if (!kept_in_menus(a)) continue;
+        int n = 0;
+        for (int i = 0; i < 2; ++i) {
+          const uint32_t c = side(b[a], pad)[i];
+          if (c && !(pad ? menu_own_pad(c) : menu_own_key(c))) m[n++] = c;
+        }
+      }
+      auto in = [&](Binding* t, uint32_t c) {
+        for (int a = 0; a < kActions; ++a)
+          if (side(t[a], pad)[0] == c || side(t[a], pad)[1] == c) return true;
+        return false;
+      };
+      for (int a = pad ? int(kActShoot) : 0; a < kActions; ++a) {  // moving is on the controller's stick
+        uint32_t* m = side(menu[a], pad);
+        if (!needed_in_menus(a) || m[0]) continue;
+        // The default input, then any other: first one bound to nothing, else one that does nothing in menus.
+        std::string list = pad ? kInfo[a].pad : kInfo[a].keys;
+        list += pad ? "|Y|LT|RT|LB|RB|RS|Back|Start" : a == kActPause ? "|P" : "";
+        if (!pad) list += "|Z|C|X|V|B|N|M|F|T|Y|U|I|O|H|J|K|L|P";
+        for (int pass = 0; pass < 2 && !m[0]; ++pass)
+          split(list, '|', [&](const std::string& s) {
+            const uint32_t c = pad ? pad_code(s) : key_code(s);
+            if (!m[0] && c && !(pad ? menu_own_pad(c) : menu_own_key(c)) && !in(menu, c) && (pass || !in(b, c))) m[0] = c;
+          });
+      }
+    }
+  }
+  Table(const char* keys, const char* pads) {
     for (int a = 0; a < kActions; ++a) {
       parse_inputs(kInfo[a].keys, false, b[a].key);
       parse_inputs(kInfo[a].pad, true, b[a].pad);
     }
     for (int pad = 0; pad < 2; ++pad) {
-      const char* e = std::getenv(pad ? "WRC_PAD" : "WRC_KEYS");
+      const char* e = pad ? pads : keys;
       if (!e) continue;
       split(e, ',', [&](const std::string& item) {
         const size_t eq = item.find('=');
@@ -105,15 +142,29 @@ struct Table {
         log_write(LogLevel::Warn, "input: binding '%s' not understood: the default stays", item.c_str());
       });
     }
+    build_menu();
   }
 };
+Table& table() {
+  static Table t(std::getenv("WRC_KEYS"), std::getenv("WRC_PAD"));
+  return t;
+}
 }  // namespace
 
 const ActionInfo& action_info(int a) { return kInfo[a]; }
-const Binding& binding(int a) {
-  static const Table t;
-  return t.b[a];
+const Binding& binding(int a) { return table().b[a]; }
+const Binding& menu_binding(int a) { return table().menu[a]; }
+bool menu_own_key(uint32_t c) {
+  return c == kMouseBase || c == kMouseBase + 1 || c == VK_RETURN || c == VK_SPACE || c == VK_ESCAPE || c == VK_BACK ||
+         (c >= VK_LEFT && c <= VK_DOWN);
 }
+bool menu_own_pad(uint32_t bit) { return (bit & (kPadA | kPadB | kPadX | kPadUp | kPadDown | kPadLeft | kPadRight)) != 0; }
+bool menu_action_key(uint32_t c) {
+  for (int a = 0; a < kActions; ++a)
+    if (c && (menu_binding(a).key[0] == c || menu_binding(a).key[1] == c)) return true;
+  return false;
+}
+void bindings_override(const char* keys, const char* pad) { table() = Table(keys, pad); }
 
 std::string key_name(uint32_t c) {
   if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return std::string(1, char(c));

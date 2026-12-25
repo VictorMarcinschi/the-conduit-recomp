@@ -24,15 +24,15 @@ Throw grenade. Home is not mapped.
 | Aim / turn (pointer)         | mouse                             | right stick         |
 | Shoot (B)                    | left mouse (gameplay)             | right trigger       |
 | Jump / confirm (A)           | Space, Enter; left mouse in menus | A                   |
-| Target lock (Z)              | 1 (gameplay)                      | left trigger        |
-| Crouch (C)                   | Ctrl                              | B (gameplay)        |
+| Target lock (Z); player stats after a mission | 1 | left trigger        |
+| Crouch (C)                   | Ctrl                              | B (gameplay); Y in menus |
 | Reload / pickup (Minus)      | R; E away from use prompts        | X                   |
 | Interact / ammo crates (A at a "<JUMP> to ..." prompt) | E, Enter, Space | A |
 | ASE (Plus)                   | Shift                             | right stick click   |
 | Score (1, multiplayer only)  | Tab                               | Back / Select       |
-| Pause (2)                    | Esc (gameplay)                    | Start               |
+| Pause (2)                    | Esc (gameplay); P in menus        | Start               |
 | Back in menus (B)            | Esc, right mouse                  | B                   |
-| Spin 180 (D-pad up)          | Alt (gameplay); 1 in menus, arrow up | d-pad up         |
+| Spin 180 (D-pad up)          | Alt (gameplay), arrow up          | d-pad up            |
 | Next weapon (D-pad right)    | Q (gameplay), 2, arrow right      | d-pad right         |
 | Zoom / scope (D-pad down)    | right mouse (gameplay), 3, arrow down | d-pad down      |
 | Next grenade (D-pad left)    | 4, arrow left                     | d-pad left          |
@@ -43,6 +43,16 @@ Gameplay keys changed on 2026-11-11: E interact / ammo crates (see "E" below), Q
 Alt spin 180, right mouse scope, 1 target lock (was right mouse). Alt alone and F10 no longer
 open the window menu (launcher/window.cpp); Alt+F4 still closes. Menus keep left mouse = A,
 right mouse = B.
+
+**In menus** (`menu_binding` in bindings.cpp, 2026-12-25) the menus' own inputs come first: left mouse / Enter / Space and pad
+A = A, right mouse / Esc and pad B = B, Backspace and pad X = Minus, arrows and the d-pad = D-pad. The other buttons (Z, C, 1,
+2, +, stick, shakes) stay on their action's binding. If that binding is one of the menus' own inputs, or unbound, the
+action gets another input there: its default if free, else a free one (Pause: P; Crouch on a pad: Y). 2, 3 and 4 are also D-pad
+right, down and left unless an action above has the key. Until 2026-12-25 1 was D-pad up in menus and nothing
+sent Z there, so "1 View Player Stats" on the Mission Completed screen did nothing (live run visonecore), nor did
+the left trigger; the pictures for 2 (Esc) and C (pad B) were wrong in menus too. D-pad up is the up arrow.
+Check: `conduit --headless --selftest menus` presses the input each picture names, for keyboard, Xbox and PlayStation, with
+the defaults and five sets of changed bindings, and compares what the remote would send.
 
 Menu / gameplay mode comes from the game (title symbols, found by memory diffs, runs pflag /
 pflag2 / modechk): `GameLevelLoaded` 0x80624A90 (word) is 0 in the front-end and non-zero from
@@ -191,6 +201,8 @@ default for runs with real input devices. Headless runs keep the pointer model u
 since input start (wall clock):
 - `T:btn` press for 0.15 s, `T1-T2:btn` hold. Buttons: `a b 1 2 plus minus home up down left
   right c z shake ncshake`, and `e` (the E key: A at a use prompt, else minus).
+- `T:key=1` / `T:pad=LT` a key, mouse button or controller button by its name in the bindings table, sent through the
+  bindings in force (the way a player's input goes; `a`, `z`, ... above are the remote's buttons).
 - `T1-T2:sx=v` / `sy=v` Nunchuk stick (-1..1), `px=v` / `py=v` pointer (0..1).
 - `T1-T2:mx=v` / `my=v` mouse motion in counts per 10 ms poll (direct aim tests).
 

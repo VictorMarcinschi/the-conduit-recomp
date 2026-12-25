@@ -34,8 +34,8 @@ struct Row {
   std::string action, key;
 };
 // The rows come from the bindings (input/bindings.h), so the page always shows what is really bound.
-std::string inputs_of(int a, int page) {
-  const Binding& b = binding(a);
+std::string inputs_of(int a, int page, bool menu = false) {
+  const Binding& b = menu ? menu_binding(a) : binding(a);
   std::string r;
   for (int i = 0; i < 2; ++i) {
     std::string n = page == kDeviceKeyboard ? key_name(b.key[i]) : pad_name(b.pad[i], page - 1);
@@ -65,9 +65,11 @@ std::vector<Row> playing_rows(int page) {
 }
 std::vector<Row> menu_rows(int page) {
   if (page == kDeviceKeyboard)
-    return {{"Point", "Mouse"}, {"Select", "Left mouse, Enter, Space"}, {"Back", "Esc, Right mouse"}, {"Delete a letter", "Backspace"}, {"Turn rings, scroll", "Arrow keys"}};
+    return {{"Point", "Mouse"}, {"Select", "Left mouse, Enter, Space"}, {"Back", "Esc, Right mouse"}, {"Delete a letter", "Backspace"}, {"Turn rings, scroll", "Arrow keys"},
+            {"View player stats", inputs_of(kActLock, page, true)}};
   const int style = page == kDevicePlayStation;
-  return {{"Point", "Right stick"}, {"Select", pad_name(kPadA, style)}, {"Back", pad_name(kPadB, style)}, {"Delete a letter", pad_name(kPadX, style)}, {"Turn rings, scroll", "D-pad"}};
+  return {{"Point", "Right stick"}, {"Select", pad_name(kPadA, style)}, {"Back", pad_name(kPadB, style)}, {"Delete a letter", pad_name(kPadX, style)}, {"Turn rings, scroll", "D-pad"},
+          {"View player stats", inputs_of(kActLock, page, true)}};
 }
 std::vector<Row> pc_rows(int page) {
   std::vector<Row> r;

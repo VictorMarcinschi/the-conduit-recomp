@@ -15,7 +15,8 @@ playstation` fixes one; `flip` is a test aid, 5 s each).
   `runtime/gpu/renderer.cpp` puts it in after a draw's textures are resolved; nothing else about the draw changes.
 - **In gameplay a picture shows its action's binding** (`runtime/input/bindings.h`): A is Jump, so Space or the
   pad's A; rebinding changes the picture. In menus A is the left mouse button / A, B is Esc / B, Minus is
-  Backspace / X.
+  Backspace / X, and the others show what sends them in menus (`menu_binding`, docs/INPUT.md "In menus"): Z is 1 / LT / L2.
+  `shown_inputs` in prompts.cpp names the input; `--selftest menus` checks that each one sends its button.
 - Not replaced: pictures of the whole Wii Remote or Nunchuk (the strap and "A Nunchuk is required" screens, the
   Home menu, the Controller Layout page) and the words in texts.
 

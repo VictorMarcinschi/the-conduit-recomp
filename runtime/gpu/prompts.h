@@ -33,6 +33,13 @@ struct Icon {
 };
 // The icon for a prompt kind on a device, drawn at the first request and kept. Any thread.
 const Icon& icon(int kind, int dev, bool play);
+// The inputs that icon shows (codes of input/bindings.h): one, or four for the D-pad and the stick (up, left, down,
+// right). 0: nothing bound, or the controller's stick itself. --selftest menus presses each of them.
+struct Shown {
+  uint32_t c[4] = {0, 0, 0, 0};
+  int n = 1;
+};
+Shown shown_inputs(int kind, int dev, bool play);
 // Short names for logs.
 const char* kind_name(int kind);
 const char* device_name(int dev);

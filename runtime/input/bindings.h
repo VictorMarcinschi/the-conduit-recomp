@@ -38,6 +38,15 @@ struct Binding {
   uint32_t pad[2] = {0, 0};  // PadButton bit or kPadLT / kPadRT; 0 = none
 };
 const Binding& binding(int action);
+// What sends the action's button in menus. The menus have inputs of their own (select, back, delete, D-pad: input.cpp)
+// that come first, so an action keeps only its other inputs there; an action whose button the menus have no
+// input for (Z "View Player Stats", C, 1, 2, +, the stick, the shakes) and that is left with none gets a free one.
+// Empty for actions whose button the menus send themselves. The pictures and the F1 page show this too.
+const Binding& menu_binding(int action);
+bool menu_own_key(uint32_t code);   // left / right mouse, Enter, Space, Esc, Backspace, arrows
+bool menu_own_pad(uint32_t bit);    // A, B, X, D-pad
+bool menu_action_key(uint32_t code);  // in some action's menu_binding
+void bindings_override(const char* keys, const char* pad);  // self-tests: the table for these WRC_KEYS / WRC_PAD
 
 // Short names. pad style: 0 Xbox, 1 PlayStation.
 std::string key_name(uint32_t code);

@@ -23,8 +23,14 @@ what to test, where, which switch, what result means what, status.
   How the first mouse movement feels was not commented on.
 
 - **One thread per core** (`WRC_ONE_PER_CORE=1`): "Looks and performs well" (run visonecore, 4K / 60 fullscreen, the whole
-  memorial fight from 03_16, 2026-12-25). Still opt-in. Same run, open: at "Mission Completed" the prompt "1 View Player Stats"
-  does nothing (the game asks for Z; in menus the 1 key is D-pad up).
+  memorial fight from 03_16, 2026-12-25). Still opt-in.
+
+- **Player stats after a mission** (2026-12-25, docs/INPUT.md "In menus"): at "Mission Completed" the prompt "1 View Player
+  Stats" did nothing (run visonecore); 1 now sends the Nunchuk's Z in menus, as LT / L2 does. To see live:
+  finish a mission, press the key the picture shows: the stats page should open, and Continue still work. With a controller,
+  LT / L2 the same. Also: the up arrow (no longer 1) is D-pad up in menus. Checked headless: every picture's input against
+  what it sends (`--selftest menus`), and key 1 arriving as Z in a running level (run endsend1). **Not** checked: the real
+  end screen (not reached headless).
 
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines

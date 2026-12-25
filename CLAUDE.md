@@ -371,3 +371,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   rectangle of a new size nearly every frame, and the renderer kept the images of every size (~10 MB each at 4K) until the 16 GB
   card was full. Copy textures now have a budget, least recently used released first. Headless from the live save: 15.1 -> 5.5 GB, 60 fps.
   Live look open.
+- 2026-12-25: **Pictures in menus name inputs that work there** (docs/INPUT.md "In menus"): "1 View Player Stats" on Mission Completed did
+  nothing (nothing sent Z in menus; pictures for 2 and pad C were wrong too). `menu_binding` in bindings.cpp feeds input, pictures
+  and F1; `--selftest menus` presses what each picture names (385 inputs, 0 wrong). The real end screen is to be seen live.
