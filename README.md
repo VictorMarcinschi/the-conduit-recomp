@@ -42,7 +42,12 @@ ambient occlusion on (`WRC_RT_AO=1`).*
 - **Keyboard and mouse,** shooter-style: the crosshair stays centred and the mouse turns the view
   1:1, WASD moves, the game's own actions are on PC keys. The game's menus keep the pointer, which
   follows the mouse. Bindings: [docs/INPUT.md](docs/INPUT.md).
-- **Xbox / XInput controllers,** with the right stick as the pointer.
+- **Xbox and PlayStation controllers,** with the right stick as the pointer. Keys and buttons can be rebound.
+- **Button pictures of what you hold:** the game's hints can show keys, Xbox or PlayStation buttons instead of the
+  Wii Remote's (`WRC_PROMPTS=1`, off by default), and **F1** shows a map of all controls
+  ([docs/PROMPTS.md](docs/PROMPTS.md)).
+- **A launcher,** `TheConduit.exe`: play, settings, controls and set-up in one menu, with mouse, keyboard or
+  controller ([docs/LAUNCHER.md](docs/LAUNCHER.md)).
 - **60 fps,** using the engine's own 60 fps mode (game time follows wall time, so movement, physics
   and fire rates stay correct): `WRC_FPS=60`.
 - **Higher internal resolution,** up to 8x the Wii's (`WRC_RES_SCALE=720p|1080p|1440p|4k` or a factor):
@@ -97,11 +102,12 @@ build tools in [What you need](#what-you-need) must be installed first; 5 to 15 
 - **With [RecompLauncher](https://recomplauncher.com):** add the game, choose your extracted folder
   when it asks and press Set Up (it runs `TheConduit.exe --prepare`, from `recomplauncher.json`).
   Its settings page has the PC additions; saves go to `recompdata\user`.
-- **Without it:** `setup.cmd -GameFolder "<your extracted folder>"` in the unpacked folder does the
+- **With `TheConduit.exe`:** start it, choose Set Up and select your extracted folder.
+- **In a console:** `setup.cmd -GameFolder "<your extracted folder>"` in the unpacked folder does the
   same in a console and makes `play.cmd` and shortcuts. Start the game with `TheConduit.exe` or
   `play.cmd`.
 
-Either way every game file is checked (size and SHA-1) before anything is built; a rerun skips what
+Each way every game file is checked (size and SHA-1) before anything is built; a rerun skips what
 is already done. Details: [docs/PACKAGING.md](docs/PACKAGING.md); the
 player's guide is `INSTALL.txt` in the zip. The manual steps follow.
 
@@ -180,8 +186,9 @@ build\release\conduit.exe
 ```
 
 It reads the game from `gamedata\extracted` (`--gamedata DIR` for another place) and keeps saves in
-`userdata\nand\title\00010000\52434a50\`. Click into the window to capture the mouse; F1 shows the
-Windows cursor again.
+`userdata\nand\title\00010000\52434a50\`. Click into the window to capture the mouse; F2 frees it
+and F1 shows the controls. `TheConduit.exe` (built next to it) is the launcher; its settings are in
+`userdata\settings.ini`, and variables set by hand win over them.
 
 In a window the PC additions are on by default: 60 fps, internal resolution matching the monitor,
 borderless fullscreen, dead enemies that stay, and frames that go to the screen
@@ -205,6 +212,8 @@ build\release\conduit.exe
 | `WRC_RT_REFL=1` | Ray-traced reflections (experimental, off by default; F9 toggles, F5 shows what reflects). `WRC_MATERIALS=<file>` overrides materials per texture hash |
 | `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |
+| `WRC_PROMPTS=1` | Pictures of your keys or controller buttons in the game's hints (off by default) |
+| `WRC_PROMPTS_DEVICE=keyboard\|xbox\|playstation` | Whose pictures (default: the device used last) |
 | `WRC_AIM_ZOOM_SCALE=0` | Same turn per mouse count when zoomed in (default: scaled down with the view) |
 | `WRC_KEEP_BODIES=0\|1` | Dead enemies stay where they fell until the next level loads (default on in a window) |
 | `WRC_FRAME_DEFER=0\|1` | The renderer records the next frame while the GPU finishes the last one (default on in a window) |

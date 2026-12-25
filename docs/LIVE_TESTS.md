@@ -5,6 +5,14 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
+- **Button pictures, F1 map, launcher** (2026-12-25, docs/PROMPTS.md, docs/LAUNCHER.md). Start
+  `build\release\TheConduit.exe`: Settings > Button Pictures = My Controls, then Play. Check: menus show the left
+  mouse button and Esc; touching a controller changes them to its buttons; hints in a level (jump, crates, reload)
+  show your keys. F1 shows / hides the controls, F2 frees the mouse. E opens an ammo crate while its hint is up. Rebind
+  a key on the Controls page: the game, F1 and the hints all follow. Report: a picture that stays the Wii
+  Remote's, a wrong one, the panel misplaced or flickering, a key that does nothing. If the pictures look right they
+  become a PC default.
+
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines
   show what was loaded. `WRC_PRELOAD=0` turns it off.
@@ -184,7 +192,7 @@ what to test, where, which switch, what result means what, status.
   Stays opt-in. Open: the train in 01_04, the sub-levels not surveyed, glass.
 
 - **Mouse cursor hidden over the game** (2026-11-12). The Windows cursor is not drawn over the
-  focused game window (gameplay and menus; the game draws its own pointer); F1 shows it until
+  focused game window (gameplay and menus; the game draws its own pointer); F2 shows it until
   the next capture. Status: live run visrtao1: good.
 
 - **First rendered screens** (Phase 6, 2026-11-10). `tools\boot_visible.ps1 -Seconds 60`.
