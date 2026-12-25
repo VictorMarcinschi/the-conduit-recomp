@@ -831,4 +831,6 @@ copies with their scaled images, 459 MB at 5x (`WRC_COPY_BUDGET_MB` overrides). 
 copy still to be written to guest memory. Descriptors and sets are used again (4096 texture descriptors would have run out next).
 Same scene after: 5.5 GB on the card from start to end, ~50-65 copies kept, 1,169 released, 58.5-60 fps. Three captures replay with
 the same pixel hash as before; Vulkan validation clean over the scene with a 100 MB budget. The renderer's 5 s log line has the
-counts (`kept: ... copy textures`). Not seen live yet.
+counts (`kept: ... copy textures`).
+Live run viscopies (4K / 60 fullscreen, 12.7 minutes from that save through chapter 04, one death and reload): no 5 s window below 57 fps,
+median 59.9, copies at most 570 MB with 2,258 released, 0 audio underruns. By the log; no word on the picture yet.

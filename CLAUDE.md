@@ -370,7 +370,7 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-25: **1 fps after a checkpoint reload in chapter 04 fixed** (docs/PERFORMANCE.md last section): an effect copies a screen
   rectangle of a new size nearly every frame, and the renderer kept the images of every size (~10 MB each at 4K) until the 16 GB
   card was full. Copy textures now have a budget, least recently used released first. Headless from the live save: 15.1 -> 5.5 GB, 60 fps.
-  Live look open.
+  Live run viscopies (12.7 minutes, with a reload): never below 57 fps by the log; verdict on the picture open.
 - 2026-12-25: **Pictures in menus name inputs that work there** (docs/INPUT.md "In menus"): "1 View Player Stats" on Mission Completed did
   nothing (nothing sent Z in menus; pictures for 2 and pad C were wrong too). `menu_binding` in bindings.cpp feeds input, pictures
   and F1; `--selftest menus` presses what each picture names (385 inputs, 0 wrong). The real end screen is to be seen live.
