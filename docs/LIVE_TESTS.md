@@ -8,7 +8,8 @@ what to test, where, which switch, what result means what, status.
 - **Quit to Desktop** (2026-12-26, docs/INPUT.md "Quit to Desktop"). `build\release\TheConduit.exe`: Settings > Gameplay > Quit to
   Desktop in Main Menu = On, Play, load a profile, choose the last button of the main menu with the mouse. Check: the game and the
   launcher both close; the button sits well above the logo. Report: the launcher coming back, a button out of place.
-  Status: open (headless passed; the launcher closing along is only built, not run).
+  Status: works live by the log (2026-12-26, from the launcher, fullscreen): chosen at 27 s, game and launcher closed in the same
+  second. How it looks above the logo: not commented on yet, so still opt-in.
 
 - **Button pictures, F1 map, launcher** (2026-12-25, docs/PROMPTS.md, docs/LAUNCHER.md). Start
   `build\release\TheConduit.exe`: Settings > Button Pictures = My Controls, then Play. Check: menus show the left
