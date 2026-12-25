@@ -378,3 +378,4 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-26: **Quit to Desktop in the main menu, a PC default** (`WRC_QUIT_MENU=0` off, launcher setting, setup `-PcOff quit`; docs/INPUT.md "Quit to Desktop"): one more
   `vAddButton` in the title menu's Flash movie, its answers caught at the ExternalInterface callback; the launcher closes too. Checked
   headless; live run from the launcher: game and launcher closed together. "It looked good".
+- 2026-12-26: **Release v0.2.1**: Quit to Desktop in the main menu.
