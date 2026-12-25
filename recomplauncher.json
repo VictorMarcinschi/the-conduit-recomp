@@ -104,6 +104,14 @@
       ]
     },
     {
+      "id": "quit_menu", "label": "Quit to Desktop in Main Menu", "group": "Gameplay", "in": "args",
+      "help": "Adds a button that closes the game at the end of its main menu.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_QUIT_MENU=1"] }
+      ]
+    },
+    {
       "id": "prompts", "label": "Button Pictures", "group": "Controls", "in": "args",
       "help": "The game's hints show your keys or your controller's buttons, or the Wii Remote's as on the disc. F1 shows all controls while you play.",
       "choices": [

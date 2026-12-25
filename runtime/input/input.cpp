@@ -33,6 +33,7 @@
 #include "os/corpses.h"
 #include "os/frame_rate.h"
 #include "os/guest_call.h"
+#include "os/quit_menu.h"
 #include "os/title_symbols.h"
 
 namespace wrc::input {
@@ -446,7 +447,8 @@ std::string nat_arg(CPU& c, uint32_t w) {  // a word, plus the string it (or the
 }
 template <int I>
 void nat_wrap(CPU& c) {
-  if (g_gameplay.load()) {
+  static const bool menus = [] { const char* e = std::getenv("WRC_NATIVE_TRACE"); return e && *e == '3'; }();  // 3: in menus too
+  if (menus || g_gameplay.load()) {
     const uint32_t a = c.r[5];  // the args block (r4 points to it too for natives without a result)
     if (std::strstr(g_nat[I].name.c_str(), "Flash")) {
       static std::unordered_map<uint64_t, std::string> last_args;
@@ -593,7 +595,7 @@ void input_init(bool devices) {
   controls_set_device_probe(&last_device);
   if (devices) pads_init();
   use_prompt_init();
-  if (const char* e = std::getenv("WRC_NATIVE_TRACE"); e && (*e == '1' || *e == '2'))  // after use_prompt_init: wraps its hooks
+  if (const char* e = std::getenv("WRC_NATIVE_TRACE"); e && *e >= '1' && *e <= '3')  // after use_prompt_init: wraps its hooks
     nat_register(std::make_integer_sequence<int, kMaxNat>{});
   g_devices = devices;
   g_t0 = std::chrono::steady_clock::now();
@@ -875,6 +877,7 @@ void input_poll(RemoteState& st) {
   last_px = st.pointer_x;
   last_py = st.pointer_y;
   os::frame_rate_idle(*host(sym::GamePausedFlag) != 0, active);
+  os::quit_menu_poll();
 }
 
 // Direct aim state (guest thread): the strat the native drives and our pitch for it.

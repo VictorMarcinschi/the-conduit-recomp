@@ -354,6 +354,7 @@ struct App {
   }
   void play() {
     std::string err;
+    SetEnvironmentVariableW(L"WRC_QUIT_CODE", std::to_wstring(kExitQuit).c_str());
     if (!launch_game(paths, "", &running, &err)) {
       say(err, kRed, 10);
       return;
@@ -921,7 +922,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
       DWORD code = 0;
       GetExitCodeProcess(app.running.process, &code);
-      app.game_ended(code);
+      app.game_ended(code == kExitQuit ? 0 : code);
+      if (code == kExitQuit) break;  // the player wants the desktop, not this menu
       app.pad_prev = ~0u;  // a button still held from the game is not a press here
       ShowWindow(app.hwnd, SW_SHOW);
       SetForegroundWindow(app.hwnd);

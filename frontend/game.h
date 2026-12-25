@@ -7,6 +7,7 @@
 namespace fe {
 constexpr int kExitNotBuilt = 3;     // the set-up has not run yet (recomplauncher.json "exit_codes")
 constexpr int kExitCannotStart = 4;   // Windows could not start the game program
+constexpr int kExitQuit = 10;         // "Quit to Desktop" in the game started from our menu (WRC_QUIT_CODE): close as well
 
 std::wstring wide(const std::string& s);
 std::string utf8(const std::wstring& s);

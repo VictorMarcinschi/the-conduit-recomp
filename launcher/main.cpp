@@ -42,6 +42,7 @@
 #include "os/frame_rate.h"
 #include "os/guest_call.h"
 #include "os/interrupts.h"
+#include "os/quit_menu.h"
 #include "os/threads.h"
 #include "os/title_symbols.h"
 #endif
@@ -279,6 +280,7 @@ int main(int argc, char** argv) {
   }
 #endif
   wrc::input::input_init(!opt.headless);
+  wrc::os::quit_menu_init();  // WRC_QUIT_MENU=1
   bool vk_present = false;
 #if WRC_HAVE_VULKAN
   // Swapchain presenter (WRC_RES_SCALE > 1 / WRC_PRESENT=vulkan): VI retraces pick the frame;

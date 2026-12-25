@@ -2,6 +2,7 @@
 // Facts: WiiBrew "/dev/di", "/dev/fs", "/shared2/sys/SYSCONF" (fetched 2026-11-10), noted per item.
 #include <windows.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -257,16 +258,26 @@ void ensure_system_files(bool region_changed) {
   }
 }
 
+int g_writers = 0;  // guest thread
+std::chrono::steady_clock::time_point g_last_write{};
+
 class NandFile : public Handle {
  public:
   FILE* f = nullptr;
-  ~NandFile() override {
-    if (f) std::fclose(f);
-  }
+  bool writer = false;  // counted in g_writers
+  ~NandFile() override { shut(); }
   int32_t close(CPU&) override {
+    shut();
+    return kOk;
+  }
+  void shut() {
     if (f) std::fclose(f);
     f = nullptr;
-    return kOk;
+    if (writer) {
+      --g_writers;
+      g_last_write = std::chrono::steady_clock::now();
+      writer = false;
+    }
   }
   int32_t read(CPU& c, uint32_t buf, uint32_t len) override {
     std::vector<uint8_t> b(len);
@@ -516,9 +527,15 @@ std::unique_ptr<Handle> open_nand_file(CPU&, const std::string& path, uint32_t m
     *err = kFsEAccess;
     return nullptr;
   }
+  h->writer = (mode & 2) != 0;
+  g_writers += h->writer;
   return h;
 }
 }  // namespace
+
+bool nand_writing() {
+  return g_writers > 0 || std::chrono::steady_clock::now() - g_last_write < std::chrono::milliseconds(500);
+}
 
 void register_bluetooth();  // ios/bluetooth.cpp
 

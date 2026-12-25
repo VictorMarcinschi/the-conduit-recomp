@@ -115,6 +115,24 @@ Enter.
 after 1 s without calls (`nattrace:`), and every change of the arguments of the Flash HUD natives
 with the strings they point to (`flashtrace:`).
 
+`WRC_NATIVE_TRACE=3`: the same in menus too.
+
+## Quit to Desktop (`WRC_QUIT_MENU=1`, opt-in, 2026-12-26)
+
+A button of our own at the end of the game's main menu, with its help text, in the game's five languages; choosing it ends
+the program (`runtime/os/quit_menu.cpp`). The launcher has a setting for it (Gameplay).
+
+- **The menu:** the script `TitleMenu` calls `ass_FlashMovieCallYB(movie, "vAddButton", <text entry>, 1)` per button (5 with
+  Extras), then `ass_FlashMovieSetVarY(movie, "m_szTitle", <UI-MainMenu-1>)`. There one more `vAddButton` goes in; the
+  movie does the rest (place, highlight, pointer).
+- **The answer:** the movie calls `ExternalInterface` (engine callback 0x800F23F8: view r4, name r5, values r6, count r7):
+  `on_gain_focus(index)`, `PlaySound(name)`, `selection_made(index)`. The script does not know our index, so
+  `selection_made` never reaches it, and `on_gain_focus` reaches it as another button's, whose help text is replaced.
+- **The end:** as closing the window, but only once no save file has been open for writing for half a second. The exit code is 0, or
+  `WRC_QUIT_CODE`: the launcher's menu sets 10 and then closes too instead of coming back.
+- Checked headless (runs quitmenu4-7): place, help text, wrapping past both ends, chosen with the pointer, exit code; without the
+  switch the menu is unchanged. Only seen in English.
+
 ## Mouse look (default on since 2026-11-10; `WRC_MOUSELOOK=0` turns it off)
 
 - The mouse is captured in gameplay and free in menus (see above). F2 releases / captures by

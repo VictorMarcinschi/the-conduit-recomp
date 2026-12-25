@@ -114,6 +114,7 @@ add_library(wrc_runtime STATIC
   runtime/os/hle_os.cpp
   runtime/os/corpses.cpp
   runtime/os/frame_rate.cpp
+  runtime/os/quit_menu.cpp
   runtime/ios/ipc.cpp
   runtime/ios/devices.cpp
   runtime/ios/disc.cpp

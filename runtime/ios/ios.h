@@ -52,6 +52,9 @@ void register_device(const Device& d);
 // Mailbox registers + Hollywood interrupt controller; registers the built-in devices.
 void ios_init(const std::string& disc_root, const std::string& user_root);
 
+// A save file is open for writing, or was within the last half second (one save writes several files).
+bool nand_writing();
+
 // Paths for devices.
 const std::string& disc_root();
 const std::string& user_root();
