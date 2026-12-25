@@ -14,9 +14,11 @@
 
 #include "core/log.h"
 #include "hw/timebase.h"
+#include "input/input.h"
 #include "input/wiimote.h"
 #include "ios/ios.h"
 #include "os/interrupts.h"
+#include "os/title_symbols.h"
 
 namespace wrc::ios {
 namespace {
@@ -66,6 +68,8 @@ class Adapter {
   std::deque<Pending> ev_wait, acl_wait;
   bool page_scan = false, connected = false, connecting = false;
   int connect_delay = 0;
+  bool dropped = false;      // the host closed the link: the next button press pages it again
+  bool button_was = false;
   int l2cap_delay = 0;  // ticks until the remote opens HID control after Connection Complete
   std::unique_ptr<input::Wiimote> remote;
   // L2CAP channels: local (remote-side) CID -> {PSM, peer CID}
@@ -267,6 +271,22 @@ class Adapter {
     }
   }
 
+  // WPAD disconnects a remote whose data has not changed for 5 minutes (it saves the batteries of a
+  // real one): after a long pause the game took no input any more (live run visspec1, 2026-12-25). A
+  // mouse and keyboard at rest send exactly the same report each time. 0 is WPAD's own "never".
+  // WRC_REMOTE_SLEEP=<minutes> sets another time (dev: checks the reconnection).
+  void no_auto_sleep() {
+    const char* e = std::getenv("WRC_REMOTE_SLEEP");
+    const uint8_t want = e ? uint8_t(std::atoi(e)) : 0;
+    uint8_t* minutes = host(sym::WPADAutoSleepMinutes);
+    if (*minutes == 5) {
+      *minutes = want;
+      log_write(LogLevel::Info, "BT: WPAD auto sleep time 5 -> %u minutes (0: never)", want);
+    } else if (*minutes != want) {
+      log_write(LogLevel::Warn, "BT: WPAD auto sleep time is %u, expected 5: left alone", *minutes);
+    }
+  }
+
   // ---- HCI commands ----
   void command(const uint8_t* p, size_t n) {
     trace("cmd", p, n);
@@ -349,7 +369,8 @@ class Adapter {
         c.push_back(0);  // no encryption
         event(0x03, c);  // Connection Complete
         connected = true;
-        connecting = false;
+        connecting = dropped = false;
+        no_auto_sleep();
         log_write(LogLevel::Info, "BT: host accepted the Wii Remote: handle 0x%04X", kHandle);
         remote = std::make_unique<input::Wiimote>([this](const Bytes& r) { hid_input(r); });
         // A reconnecting remote opens HID control, then interrupt, right after the link is up:
@@ -380,6 +401,9 @@ class Adapter {
         put16(d, kHandle);
         d.push_back(0x16);  // connection terminated by local host
         event(0x05, d);
+        log_write(LogLevel::Info, "BT: host disconnected the Wii Remote (reason 0x%02X); a button press reconnects it", a[2]);
+        dropped = true;
+        button_was = true;  // a button held now must be released first
         connected = false;
         chans.clear();
         remote.reset();
@@ -460,6 +484,15 @@ class Adapter {
 
   // Remote side: page the host when it scans for pages; data reports at 100 Hz.
   void tick() {
+    // The remote's own tick polls the devices. Without a link they are polled here, so that a button
+    // press can page the host, as on a real remote.
+    if (dropped && !remote) {
+      auto& st = input::remote_state();
+      input::input_poll(st);
+      const bool button = st.buttons || st.c || st.z;
+      if (button && !button_was && page_scan && !connecting && !connect_delay) connect_delay = 1;
+      button_was = button;
+    }
     if (connect_delay && --connect_delay == 0 && page_scan && !connected) {
       Bytes r(kRemoteAddr, kRemoteAddr + 6);
       r.push_back(0x04);  // class of device 0x002504 (WiiBrew SDP table), little-endian

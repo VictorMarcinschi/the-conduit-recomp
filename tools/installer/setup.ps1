@@ -11,7 +11,7 @@ extract the game's DATA partition yourself (Dolphin / DolphinTool, see INSTALL.t
 Options: -UserDir userdata  -Jobs <n> (parallel compiles; default from the memory)  -NoShortcut
   -NonInteractive (fail instead of asking)  -SkipBuild (reuse an existing build)
   -PcOff <list>  PC additions to turn off in the shortcut (play.cmd): fps,res,fullscreen,bodies,
-                 frames,present,preload or all.
+                 frames,present,preload,shaders,idle or all.
                  Default: none, so the game's own PC defaults apply (60 fps, resolution fit to the display,
                  fullscreen, dead enemies stay, frames in flight, frames shown when made: launcher/main.cpp
                  apply_pc_defaults).
@@ -593,7 +593,7 @@ foreach ($k in ($PcOff -split '[,; ]+' | Where-Object { $_ })) { $off[$k.ToLower
 $envLines = @()
 if ($off.ContainsKey('all')) { $envLines += 'set WRC_PC_DEFAULTS=0' }
 else {
-    $map = [ordered]@{ fps = 'WRC_FPS=30'; res = 'WRC_RES_SCALE=1'; fullscreen = 'WRC_FULLSCREEN=0'; ao = 'WRC_RT_AO=0'; gi = 'WRC_RT_GI=0'; shadows = 'WRC_RT_SHADOWS=0'; bodies = 'WRC_KEEP_BODIES=0'; frames = 'WRC_FRAME_DEFER=0'; present = 'WRC_PRESENT_AT_COPY=0'; preload = 'WRC_PRELOAD=0' }
+    $map = [ordered]@{ fps = 'WRC_FPS=30'; res = 'WRC_RES_SCALE=1'; fullscreen = 'WRC_FULLSCREEN=0'; ao = 'WRC_RT_AO=0'; gi = 'WRC_RT_GI=0'; shadows = 'WRC_RT_SHADOWS=0'; bodies = 'WRC_KEEP_BODIES=0'; frames = 'WRC_FRAME_DEFER=0'; present = 'WRC_PRESENT_AT_COPY=0'; preload = 'WRC_PRELOAD=0'; shaders = 'WRC_SHADER_SPEC=0'; idle = 'WRC_IDLE_FPS=0' }
     foreach ($k in $map.Keys) { if ($off.ContainsKey($k)) { $envLines += "set $($map[$k])" } }
     if (-not $off.ContainsKey('res') -and $ResScale -and $ResScale -ne 'auto') { $envLines += "set WRC_RES_SCALE=$ResScale" }
 }
@@ -602,7 +602,7 @@ $on = @($PcOn -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { $_.ToLowe
 foreach ($k in $onMap.Keys) { if ($on -contains $k) { $envLines += "set $($onMap[$k])" } }
 $play = Join-Path $Repo 'play.cmd'
 @('@echo off', 'rem Starts The Conduit (written by the setup). The lines below change PC additions; without them the',
-  'rem game uses its PC defaults: 60 fps, resolution fit to the display, fullscreen, dead enemies stay, frames in flight, frames shown when made, level files in memory. Ray tracing is off (WRC_RT_AO=1, WRC_RT_GI=1, WRC_RT_SHADOWS=1 turn it on).', 'setlocal') +
+  'rem game uses its PC defaults: 60 fps, resolution fit to the display, fullscreen, dead enemies stay, frames in flight, frames shown when made, level files in memory, shaders per material, slower idle pause menu. Ray tracing is off (WRC_RT_AO=1, WRC_RT_GI=1, WRC_RT_SHADOWS=1 turn it on).', 'setlocal') +
   $envLines + @("start `"`" `"$Exe`" $runArgs") | Set-Content -Path $play -Encoding ASCII
 Record 'items' 'play' 'play.cmd'
 Say "play.cmd: $play$(if ($envLines) { " (sets: $(($envLines | ForEach-Object { $_.Substring(4) }) -join ', '))" } else { ' (the PC defaults)' })"

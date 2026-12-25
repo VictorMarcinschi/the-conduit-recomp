@@ -18,6 +18,10 @@ what to test, where, which switch, what result means what, status.
   chapter's strat heap; the oldest ones now go when it gets short. Reproduced and checked headless with a heap filled on
   purpose. To see live: a long stretch of chapter 02 with many kills, no crash; the oldest bodies vanish after about 25.
 
+- **Idle pause menu** (`WRC_IDLE_FPS=20`, 2026-12-25; a PC default before a live look): pause, leave everything alone for 30 s (the log says
+  "60 -> 20 fps"), then move the mouse: smooth at once? Also leave it for over 5 minutes: does the menu still take
+  input (this part is always on)? `WRC_IDLE_FPS=0` turns the lower rate off.
+
 - **Level files in RAM** (2026-12-25; a PC default since live run vispreload1, 03_01: "Good"): still to see,
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines
   show what was loaded. `WRC_PRELOAD=0` turns it off.

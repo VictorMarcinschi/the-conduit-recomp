@@ -342,6 +342,19 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   report of 80 % drive and GPU load. The game streams 2-3 32 KB reads per second in a level: now 0, for +460 MB of
   memory. Too little to explain 80 %: the player's drive load is unexplained. GPU: 59-93 % busy at 4K on
   the RTX 5080, 31-42 % at 1080p (capped at 60, no runaway loop). Seen live (vispreload1, 03_01): "Good"; a change of chapter not yet seen live.
+- 2026-12-25: **GPU load -37 % at 4K** in 04_01 (11.0 -> 6.9 ms per frame headless, pictures bit-identical;
+  docs/PERFORMANCE.md last section). The EFB copies were only 14 % of the frame; the draws were the cost.
+  Vertex / state rings in video memory (default, needs resizable BAR, `WRC_VRAM_RINGS=0` off) and pixel shaders
+  specialised per material in the background (`WRC_SHADER_SPEC`, a PC default since live run visspec2, "Good"; `=0` off,
+  launcher setting, setup `-PcOff shaders`). `WRC_GPU_PROFILE=1`
+  times each kind of pass in `gxreplay --bench`.
+- 2026-12-25: **Input after a long pause fixed** (docs/INPUT.md "After a long pause"): WPAD disconnected the
+  virtual remote after 5 minutes without a change; its sleep timer is now 0, and a button press reconnects a dropped
+  remote. Checked headless (310 s idle); not seen live.
+- 2026-12-25: **Idle pause menu, a PC default** (`WRC_IDLE_FPS=20`; `=0` off, launcher setting, setup
+  `-PcOff idle`; docs/PERFORMANCE.md "Paused and idle"): the pause menu
+  costs more GPU than play (whole scene + blur: 9.0 against 5.0 ms at 4K). After 30 s without input the
+  engine's own 20 fps mode: GPU busy 54 % -> 17 % headless. Made a default before a live look, which is still open.
 - 2026-12-25: **Button pictures, F1 controls map, launcher** (docs/PROMPTS.md, docs/LAUNCHER.md). `WRC_PROMPTS` (a PC
   default, `=0` off): the UI's Wii Remote pictures become keys, Xbox or PlayStation buttons of the device used last, found by
   content hash. One table of bindings (runtime/input/bindings.cpp, `WRC_KEYS` / `WRC_PAD`), DualShock / DualSense over HID, F1 shows the

@@ -29,6 +29,7 @@
 #include "input/controls_overlay.h"
 #include "input/pads.h"
 #include "os/corpses.h"
+#include "os/frame_rate.h"
 #include "os/guest_call.h"
 #include "os/title_symbols.h"
 
@@ -777,6 +778,13 @@ void input_poll(RemoteState& st) {
   else { st.accel[0] = 0x200; st.accel[1] = 0x200; st.accel[2] = 0x268; }
   if (b & kVNcShake) shake(st.nc_accel, g_ticks, 0x2CC);
   else { st.nc_accel[0] = 0x200; st.nc_accel[1] = 0x200; st.nc_accel[2] = 0x2CC; }
+
+  // Anything pressed, held or moved since the last poll (a slow rate in an idle pause menu ends here)
+  static float last_px = 0, last_py = 0;
+  const bool active = b || nsx != 0x80 || nsy != 0x80 || st.pointer_x != last_px || st.pointer_y != last_py;
+  last_px = st.pointer_x;
+  last_py = st.pointer_y;
+  os::frame_rate_idle(*host(sym::GamePausedFlag) != 0, active);
 }
 
 // Direct aim state (guest thread): the strat the native drives and our pitch for it.

@@ -11,6 +11,94 @@
 #extension GL_GOOGLE_include_directive : require
 #include "gx_common.glsl"
 
+// The draw state that decides which code runs (stages, combiners, swap / konst selection, alpha
+// test functions, fog type ...), read through SB(). Uber pipelines (SPEC 0) read it from the BP
+// snapshot; specialised ones (renderer.cpp, WRC_SHADER_SPEC) have it as constants, so the driver
+// drops everything the material does not use. Values (colours, references, matrices) always
+// come from BP(). Slots: renderer.cpp spec_state, in the same order.
+layout(constant_id = 0) const uint SPEC = 0u;
+layout(constant_id = 1) const uint P0 = 0u;
+layout(constant_id = 2) const uint P1 = 0u;
+layout(constant_id = 3) const uint P2 = 0u;
+layout(constant_id = 4) const uint P3 = 0u;
+layout(constant_id = 5) const uint P4 = 0u;
+layout(constant_id = 6) const uint P5 = 0u;
+layout(constant_id = 7) const uint P6 = 0u;
+layout(constant_id = 8) const uint P7 = 0u;
+layout(constant_id = 9) const uint P8 = 0u;
+layout(constant_id = 10) const uint P9 = 0u;
+layout(constant_id = 11) const uint P10 = 0u;
+layout(constant_id = 12) const uint P11 = 0u;
+layout(constant_id = 13) const uint P12 = 0u;
+layout(constant_id = 14) const uint P13 = 0u;
+layout(constant_id = 15) const uint P14 = 0u;
+layout(constant_id = 16) const uint P15 = 0u;
+layout(constant_id = 17) const uint P16 = 0u;
+layout(constant_id = 18) const uint P17 = 0u;
+layout(constant_id = 19) const uint P18 = 0u;
+layout(constant_id = 20) const uint P19 = 0u;
+layout(constant_id = 21) const uint P20 = 0u;
+layout(constant_id = 22) const uint P21 = 0u;
+layout(constant_id = 23) const uint P22 = 0u;
+layout(constant_id = 24) const uint P23 = 0u;
+layout(constant_id = 25) const uint P24 = 0u;
+layout(constant_id = 26) const uint P25 = 0u;
+layout(constant_id = 27) const uint P26 = 0u;
+layout(constant_id = 28) const uint P27 = 0u;
+layout(constant_id = 29) const uint P28 = 0u;
+layout(constant_id = 30) const uint P29 = 0u;
+layout(constant_id = 31) const uint P30 = 0u;
+layout(constant_id = 32) const uint P31 = 0u;
+layout(constant_id = 33) const uint P32 = 0u;
+layout(constant_id = 34) const uint P33 = 0u;
+layout(constant_id = 35) const uint P34 = 0u;
+layout(constant_id = 36) const uint P35 = 0u;
+layout(constant_id = 37) const uint P36 = 0u;
+layout(constant_id = 38) const uint P37 = 0u;
+layout(constant_id = 39) const uint P38 = 0u;
+layout(constant_id = 40) const uint P39 = 0u;
+layout(constant_id = 41) const uint P40 = 0u;
+layout(constant_id = 42) const uint P41 = 0u;
+layout(constant_id = 43) const uint P42 = 0u;
+layout(constant_id = 44) const uint P43 = 0u;
+layout(constant_id = 45) const uint P44 = 0u;
+layout(constant_id = 46) const uint P45 = 0u;
+layout(constant_id = 47) const uint P46 = 0u;
+layout(constant_id = 48) const uint P47 = 0u;
+layout(constant_id = 49) const uint P48 = 0u;
+layout(constant_id = 50) const uint P49 = 0u;
+layout(constant_id = 51) const uint P50 = 0u;
+layout(constant_id = 52) const uint P51 = 0u;
+layout(constant_id = 53) const uint P52 = 0u;
+layout(constant_id = 54) const uint P53 = 0u;
+layout(constant_id = 55) const uint P54 = 0u;
+layout(constant_id = 56) const uint P55 = 0u;
+layout(constant_id = 57) const uint P56 = 0u;
+layout(constant_id = 58) const uint P57 = 0u;
+layout(constant_id = 59) const uint P58 = 0u;
+layout(constant_id = 60) const uint P59 = 0u;
+layout(constant_id = 61) const uint P60 = 0u;
+layout(constant_id = 62) const uint P61 = 0u;
+layout(constant_id = 63) const uint P62 = 0u;
+layout(constant_id = 64) const uint P63 = 0u;
+layout(constant_id = 65) const uint P64 = 0u;
+layout(constant_id = 66) const uint P65 = 0u;
+layout(constant_id = 67) const uint P66 = 0u;
+layout(constant_id = 68) const uint P67 = 0u;
+layout(constant_id = 69) const uint P68 = 0u;
+layout(constant_id = 70) const uint P69 = 0u;
+layout(constant_id = 71) const uint P70 = 0u;
+layout(constant_id = 72) const uint P71 = 0u;
+uint SP[72] = uint[72](P0, P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16, P17, P18, P19, P20, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36, P37, P38, P39, P40, P41, P42, P43, P44, P45, P46, P47, P48, P49, P50, P51, P52, P53, P54, P55, P56, P57, P58, P59, P60, P61, P62, P63, P64, P65, P66, P67, P68, P69, P70, P71);
+uint SB(uint reg) {
+  if (SPEC == 0u) return BP(reg);
+  if (reg >= 0xF6u) return SP[64u + reg - 0xF6u];                  // 0xF6-0xFD
+  if (reg >= 0xC0u && reg <= 0xDFu) return SP[28u + reg - 0xC0u];
+  if (reg >= 0x25u && reg <= 0x2Fu) return SP[17u + reg - 0x25u];
+  if (reg >= 0x10u && reg <= 0x1Fu) return SP[1u + reg - 0x10u];
+  return reg == 0x00u ? SP[0] : reg == 0x43u ? SP[60] : reg == 0xF1u ? SP[61] : reg == 0xF3u ? SP[62] : SP[63];  // 0xF5
+}
+
 layout(location = 0) in vec4 in_col0;
 layout(location = 1) in vec4 in_col1;
 layout(location = 2) in vec3 in_tc[8];
@@ -37,7 +125,7 @@ ivec4 reg_pair(uint lo, uint hi) {  // lo: R (0-10) A (12-22), hi: B (0-10) G (1
 }
 
 ivec4 swap(ivec4 c, uint table) {  // swap table n: BP 0xF6 + 2n bits 0-3 (r, g), 0xF7 + 2n (b, a)
-  uint a = BP(0xF6u + 2u * table), b = BP(0xF7u + 2u * table);
+  uint a = SB(0xF6u + 2u * table), b = SB(0xF7u + 2u * table);
   int s[4] = int[4](c.r, c.g, c.b, c.a);
   return ivec4(s[a & 3u], s[(a >> 2) & 3u], s[b & 3u], s[(b >> 2) & 3u]);
 }
@@ -100,16 +188,16 @@ void main() {
   for (uint i = 0u; i < 4u; ++i) k[i] = reg_pair(KONST(2u * i), KONST(2u * i + 1u)) & 255;
   ivec4 ras0 = ivec4(round(clamp(in_col0, 0.0, 1.0) * 255.0)), ras1 = ivec4(round(clamp(in_col1, 0.0, 1.0) * 255.0));
 
-  uint gen = BP(0x00u);
+  uint gen = SB(0x00u);
   uint stages = ((gen >> 10) & 15u) + 1u;
 
   // indirect texture lookups
   ivec4 indtex[4] = ivec4[4](ivec4(0), ivec4(0), ivec4(0), ivec4(0));
   uint nind = (gen >> 16) & 7u;
   for (uint i = 0u; i < nind && i < 4u; ++i) {
-    uint iref = BP(0x27u) >> (6u * i);
+    uint iref = SB(0x27u) >> (6u * i);
     uint imap = iref & 7u, icoord = (iref >> 3) & 7u;
-    uint ss = BP(i < 2u ? 0x25u : 0x26u) >> (8u * (i & 1u));
+    uint ss = SB(i < 2u ? 0x25u : 0x26u) >> (8u * (i & 1u));
     vec3 t = in_tc[icoord];
     vec2 uv = (t.z != 0.0 ? t.xy / t.z : t.xy) / vec2(float(1u << (ss & 15u)), float(1u << ((ss >> 4) & 15u)));
     if (TEXI(imap) != 0xFFFFu) indtex[i] = ivec4(round(texture(textures[nonuniformEXT(TEXI(imap))], uv) * 255.0));
@@ -133,13 +221,13 @@ void main() {
   }
 #endif
   for (uint s = 0u; s < stages; ++s) {
-    uint ord = BP(0x28u + s / 2u) >> ((s & 1u) != 0u ? 12u : 0u);
+    uint ord = SB(0x28u + s / 2u) >> ((s & 1u) != 0u ? 12u : 0u);
     uint map = ord & 7u, coord = (ord >> 3) & 7u, chan = (ord >> 7) & 7u;
     bool tex_on = (ord & 0x40u) != 0u;
-    uint cc = BP(0xC0u + 2u * s), ac = BP(0xC1u + 2u * s);
+    uint cc = SB(0xC0u + 2u * s), ac = SB(0xC1u + 2u * s);
 
     ivec4 tex = ivec4(255);
-    uint icmd = BP(0x10u + s);
+    uint icmd = SB(0x10u + s);
     // Every stage has a texture coordinate, in 1/128 texel, also with the lookup disabled
     // (GX_TEX_DISABLE: the tangent / binormal stages of GXSetTevIndBumpST only compute an offset for
     // the next stage). Without a texture the size is the coordinate's scale, BP 0x30 / 0x31 + 2 *
@@ -211,7 +299,7 @@ void main() {
     ivec4 ras = chan == 0u ? ras0 : chan == 1u ? ras1 : ivec4(0);
     ras = swap(ras, ac & 3u);
 
-    uint ks = BP(0xF6u + s / 2u);
+    uint ks = SB(0xF6u + s / 2u);
     uint kcsel = (s & 1u) != 0u ? (ks >> 14) & 31u : (ks >> 4) & 31u;
     uint kasel = (s & 1u) != 0u ? (ks >> 19) & 31u : (ks >> 9) & 31u;
     ivec3 kc = konst_c(kcsel, k);
@@ -277,9 +365,9 @@ void main() {
 
   ivec4 outc = clamp(r[0], 0, 255);
   // Alpha test BP 0xF3: ref0 0-7, ref1 8-15, comp0 16-18, comp1 19-21, logic 22-23 (and or xor xnor).
-  uint at = BP(0xF3u);
-  bool t0 = alpha_cmp((at >> 16) & 7u, outc.a, int(at & 255u));
-  bool t1 = alpha_cmp((at >> 19) & 7u, outc.a, int((at >> 8) & 255u));
+  uint at = SB(0xF3u), aref = BP(0xF3u);
+  bool t0 = alpha_cmp((at >> 16) & 7u, outc.a, int(aref & 255u));
+  bool t1 = alpha_cmp((at >> 19) & 7u, outc.a, int((aref >> 8) & 255u));
   uint logic = (at >> 22) & 3u;
   bool pass = logic == 0u ? (t0 && t1) : logic == 1u ? (t0 || t1) : logic == 2u ? (t0 != t1) : (t0 == t1);
   if (!pass) discard;
@@ -288,7 +376,7 @@ void main() {
   int z = clamp(int(round(gl_FragCoord.z * 16777216.0)), 0, 0xFFFFFF);
   // Z textures, BP 0xF4 bias / 0xF5 bits 0-1 format (Z8, Z16, Z24X8), 2-3 op (off, add,
   // replace): the last stage's texel as depth. Only fog reads it here (no depth write).
-  uint zt2 = BP(0xF5u);
+  uint zt2 = SB(0xF5u);
   uint zop = (zt2 >> 2) & 3u;
   if (zop == 1u || zop == 2u) {
     uint zf = zt2 & 3u;
@@ -300,10 +388,10 @@ void main() {
   // (bits 21-23: 2 linear, 4 exp, 5 exp2, 6 backward exp, 7 backward exp2), 0xF2 colour. A and C
   // are 20-bit floats (the top of an IEEE single). Formulas as the GX SDK documents GXSetFog and
   // Dolphin's notes describe the hardware (facts only).
-  uint f3 = BP(0xF1u);
+  uint f3 = SB(0xF1u);
   uint fsel = (f3 >> 21) & 7u;
   if (fsel >= 2u) {
-    float fa = uintBitsToFloat(BP(0xEEu) << 12), fc = uintBitsToFloat((f3 & 0xFFFFFu) << 12);
+    float fa = uintBitsToFloat(BP(0xEEu) << 12), fc = uintBitsToFloat((BP(0xF1u) & 0xFFFFFu) << 12);
     float ze;
     if (((f3 >> 20) & 1u) == 0u) {  // perspective
       // GXSetFog (0x8016EAA8) stores b = B_MAG * 2^(shift - 24) and A = a / 2^shift, so
@@ -332,7 +420,7 @@ void main() {
   vec3 share = pc.rt_light != 0u ? clamp(vec3(unlit) / vec3(max(outc.rgb, ivec3(1))), 0.0, 1.0) : vec3(1.0);
 #endif
   // EFB pixel format (BP 0x43 bits 0-2): 0 RGB8_Z24, 1 RGBA6_Z24, 2 RGB565_Z16.
-  uint fmt = BP(0x43u) & 7u;
+  uint fmt = SB(0x43u) & 7u;
   if (fmt == 1u) outc = (outc >> 2) * 255 / 63;
   else if (fmt == 2u) outc = ivec4((outc.r >> 3) * 255 / 31, (outc.g >> 2) * 255 / 63, (outc.b >> 3) * 255 / 31, outc.a);
   // Formats without alpha keep the TEV alpha here: blending uses it as source alpha; the renderer

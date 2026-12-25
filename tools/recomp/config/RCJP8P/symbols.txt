@@ -46,6 +46,9 @@ WPADChannelBlocks             0x80672270
 WPADDecryptExtension          0x801A9528
 WPADExtAddTable               0x00000974
 WPADExtXorTable               0x0000097C
+# WPAD's auto sleep time in minutes (byte, r13 - 3690): WPADInit (0x8019CAA4) sets 5, 0 = never. Read by
+# 0x8019BCA0, which disconnects a remote whose data has not changed for that long
+WPADAutoSleepMinutes          0x807513F6
 # game state for the input layer (found by memory diffs, docs/INPUT.md): word, 0 in the
 # front-end and non-zero from the moment a level starts loading; byte, 1 while the pause menu is up
 GameLevelLoaded               0x80624A90
@@ -80,6 +83,12 @@ CameraFov                     0x0000011C
 EngineFrameRate               0x8074A3E0
 EngineFrameRateInit           0x8005F398
 EngineFrameUpdate             0x800DD6E8
+# The settings code's own switch at run time (case 0x61 of FUN_8008BD5C, bytes checked before use):
+# stores the setting, the int fps, the limiter's target (float) and the retraces per frame
+EngineFrameRateSwitch         0x8008F21C
+EngineFpsInt                  0x8074DDD8
+EngineFpsTarget               0x8074DDDC
+EngineRetracesPerFrame        0x8061F3E0
 GameFrameDt                   0x80624A44
 GameClock                     0x80624A58
 # Use prompts (docs/INPUT.md "E: interact and ammo crates", runs flashtrace1 / ekey-live): the strat

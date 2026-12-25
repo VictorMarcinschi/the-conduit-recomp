@@ -14,6 +14,7 @@ extern const uint32_t RunQueue, RunQueueBits, RunQueueHint, Reschedule, SwitchTh
 extern const uint32_t DBInit, OSExceptionInit, __OSDispatchInterrupt, __OSInterruptInit, __OSSetInterruptHandler, __OSUnmaskInterrupts,
     DecrementerExceptionCallback, __OSInitAlarm, OSCreateAlarm, OSSetAlarm, __AIClockInit;
 extern const uint32_t WPADChannelBlocks, WPADDecryptExtension, WPADExtAddTable, WPADExtXorTable;
+extern const uint32_t WPADAutoSleepMinutes;
 extern const uint32_t GameLevelLoaded, GamePausedFlag;  // input layer: menu / gameplay bindings
 // Direct mouse aim (docs/INPUT.md): strat native, controller lookup, player strat offsets.
 extern const uint32_t AssWiiGetPointerPos, WiiControllerForIndex, WiiControllerManager, StratBodyYaw, StratPitch,
@@ -21,6 +22,7 @@ extern const uint32_t AssWiiGetPointerPos, WiiControllerForIndex, WiiControllerM
     AssForceCameraUpdate, CameraStratTable, CameraUpdate, CameraFov;
 // Frame rate (runtime/os/frame_rate.cpp).
 extern const uint32_t EngineFrameRate, EngineFrameRateInit, EngineFrameUpdate, GameFrameDt, GameClock;
+extern const uint32_t EngineFrameRateSwitch, EngineFpsInt, EngineFpsTarget, EngineRetracesPerFrame;
 // Use prompts (runtime/input/input.cpp): strat native table, HUD instruction text natives and their table entries.
 extern const uint32_t NativeTableStart, NativeTableEnd, AssFlashMovieCallY, AssFlashMovieCall, NativeFlashMovieCallY,
     NativeFlashMovieCall;

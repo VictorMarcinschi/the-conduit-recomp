@@ -219,6 +219,8 @@ build\release\conduit.exe
 | `WRC_FRAME_DEFER=0\|1` | The renderer records the next frame while the GPU finishes the last one (default on in a window) |
 | `WRC_PRESENT_AT_COPY=0\|1` | Each frame is shown when it is made instead of at the next video retrace (default on in a window) |
 | `WRC_PRELOAD=0\|1` | Keeps the level's files in RAM (about 0.4-0.7 GB), so the drive is not read while you play (default on in a window) |
+| `WRC_SHADER_SPEC=0\|1` | Pixel shaders built per material in the background: less GPU load, same picture (default on in a window) |
+| `WRC_IDLE_FPS=0\|20\|30` | Lower frame rate after 30 s without input in the pause menu: less GPU load (default 20 in a window, 0 off) |
 
 Developer runs (headless, bounded, scripted input, screenshots, captures):
 `tools\boot_headless.ps1` and `tools\boot_visible.ps1`, documented in [docs/RUNTIME.md](docs/RUNTIME.md)

@@ -717,3 +717,59 @@ This is an RTX 5080, and `WRC_RES_SCALE=auto` picks 5x on a 4K monitor, so a hig
 default asks for; the frame rate is capped, it is not an uncapped loop. The game makes 30-48 EFB
 copies per frame, each with passes at the internal resolution. Menus and movies cost 6-14 % at 4K.
 A slower card needs a lower resolution; cheaper copies are the lever for all.
+
+## What a frame costs on the GPU, and two cuts (2026-12-25)
+
+`WRC_GPU_PROFILE=1` (dev, for `gxreplay --bench N`, not with `WRC_FRAME_DEFER`) times every kind of
+pass. 04_01 lobby (capture cpprof XFB 2100), 4K, effects off, 13.3 ms: **the 42 EFB copies together
+1.9 ms** (25 of them are 64 x 64 or smaller; downsampling 0.9, tiling for guest memory 0.65, scaled copies
+0.2), the draws 11.4 ms, of them the world pass 7.2 ms for ~860 draws. The world pass still cost 2.6 ms at
+1x: a large part was geometry, not pixels.
+
+- **Vertices, indices and XF / BP snapshots in video memory** (`WRC_VRAM_RINGS=0`: as before). The rings
+  were in the first host-visible memory type, i.e. system memory: ~21 MB of vertices per frame, and the
+  state the shaders read, went over PCIe. Needs resizable BAR (a CPU-visible video heap of 2 GB or
+  more); otherwise system memory as before (logged: "vertices and draw state in ...").
+- **Pixel shaders specialised per material** (`WRC_SHADER_SPEC=1`, a PC default in windowed runs since live
+  run visspec2, `=0` off; `sync`: made at once, for checks). gx_uber.frag reads the state that selects code through SB(): specialisation
+  constants in these pipelines, so the driver drops unused stages, fog, indirect texturing and the alpha
+  test's discard. Made on two background threads; a draw uses the uber shader until its own
+  pipeline is there. 34-70 materials per level; 03_01: 22,868 of 89,133 draws on the uber shader in the
+  5 s window of the level start, then 6-38 per window.
+
+04_01 headless, 4K / 60, mean of the windows from 40 s on:
+
+| video memory | specialised | runs | GPU per frame | CP thread, recording |
+|---|---|---|---|---|
+| no | no | gpuA_old, gpuD_old | 11.0 ms | 1.3 ms |
+| yes | no | gpuF_vram | 9.7 ms | 1.8 ms |
+| yes | yes | gpuB_new, gpuC_new, gpuE_both | 6.9 ms | 2.1 ms |
+
+So -37 % GPU for +0.7 ms on the CP thread. Pictures at 4K bit-identical with both on and off on five captures
+(04_01, two each of 03_01 and 02_01) and on the 04_01 one with all four ray-traced effects; validation at 3x
+without and with AO + shadows: no messages. Measured on an RTX 5080 only.
+
+Live run visspec2 (03_01, 4K / 60 fullscreen, over 5 minutes of play): "Good"; 59.0-60.0 fps in every 5 s window
+of play, 4.5-10.3 ms GPU per frame, 0 frames never shown, 0 audio underruns. 698 materials by the end,
+in bursts when new areas appear (up to 38,599 draws on the uber shader in 5 s) without a drop in those
+windows. Single long frames would not show in 5 s averages.
+
+Left, in the same frame with both (profiled): world pass ~4.3 ms, copies ~1.9 ms.
+
+## Paused and idle (2026-12-25)
+
+The GPU load does not grow with time: in live run visspec1 the pause menu took 9.0 ms per frame at 4K
+in every 5 s window from 50 s to 721 s, against 5.0 ms just before pausing. **The pause menu itself is the
+cost**: the game goes on drawing the whole scene 60 times a second and blurs it with the depth-of-field path
+the scope also uses. Captures idletrace XFB 2300 (play) and 3000 (paused), `WRC_GPU_PROFILE=1` at 4K:
+world pass the same (2.46 / 2.48 ms); new when paused are the full-screen composite (1.69 ms), two more
+full-screen passes (0.49 ms each), the menu, and 11 instead of 6 full-size copies tiled for
+guest memory (0.52 against 0.24 ms).
+
+`WRC_IDLE_FPS=20` (or 30; 20 is a PC default in windowed runs, 0 off): after 30 s in the pause menu with nothing pressed or
+moved the engine runs at that rate, through the four values its own settings code stores (case 0x61 of
+FUN_8008BD5C, code bytes checked first); any input or unpausing brings the old rate back at the next poll
+(10 ms). Play and cutscenes are never slowed down.
+
+Run idlelong (03_01, 4K, headless): 60 -> 20 fps 31 s after the last input, GPU busy 54 % -> 17 %, back to
+60 fps in the poll that saw the next press 279 s later; game clock x1.00 throughout, no audio underruns.
