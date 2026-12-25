@@ -816,3 +816,19 @@ Two costs removed on the way, both small (no frame rate difference that stands o
   the CP thread writes all the time; now each side has its own cache lines, and free FIFO space is remembered.
 - An interrupt's return went through the Windows stack unwinder: 10,400 -> 300 cycles, 3,100 times per second (~0.7 % of
   the thread; measured by alternating both ways in one run).
+
+## 1 fps after a checkpoint reload: video memory full (2026-12-25)
+
+Live run visonecore fell to 1.2 fps in chapter 04 (dying, the checkpoint loaded again, the corridor with the red barrier), ~825 ms
+of GPU time per frame for only ~270 draws. An effect there copies an object's rectangle on the screen, and
+the rectangle has another size in nearly every frame, always at one address. The renderer keeps a copy's images per address
+**and size** and never released any: ~35 new sizes per second, ~10 MB each at 5x. Reproduced headless from that save
+("Continue Game", 4K / 60): 913 sizes kept after 25 s, the card's memory 5.0 -> 15.1 GB of 16. The run ended there, so the
+1 fps itself was not reproduced; a full card pages, which fits the GPU times seen live.
+
+Now the least recently used copies are released (`evict_copies`, renderer.cpp) once they take more than a budget: eight full-screen
+copies with their scaled images, 459 MB at 5x (`WRC_COPY_BUDGET_MB` overrides). Never one used in the last 8 frames or with a
+copy still to be written to guest memory. Descriptors and sets are used again (4096 texture descriptors would have run out next).
+Same scene after: 5.5 GB on the card from start to end, ~50-65 copies kept, 1,169 released, 58.5-60 fps. Three captures replay with
+the same pixel hash as before; Vulkan validation clean over the scene with a 100 MB budget. The renderer's 5 s log line has the
+counts (`kept: ... copy textures`). Not seen live yet.

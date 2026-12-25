@@ -367,3 +367,7 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   10 of 23 headless runs dipped below 55 fps, 0 of 7 with one logical processor per core, so likely two busy threads
   sharing a core. `WRC_ONE_PER_CORE=1` (opt-in, CPU sets); live run visonecore: "Looks and performs well". The profiler sampled in step with the guest's
   alarms (interrupts 40 % shown, 2.5 % real), fixed. Cheaper GX gather pipe and interrupt returns.
+- 2026-12-25: **1 fps after a checkpoint reload in chapter 04 fixed** (docs/PERFORMANCE.md last section): an effect copies a screen
+  rectangle of a new size nearly every frame, and the renderer kept the images of every size (~10 MB each at 4K) until the 16 GB
+  card was full. Copy textures now have a budget, least recently used released first. Headless from the live save: 15.1 -> 5.5 GB, 60 fps.
+  Live look open.
