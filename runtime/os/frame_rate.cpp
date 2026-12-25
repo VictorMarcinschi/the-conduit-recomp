@@ -14,6 +14,7 @@
 
 #include <windows.h>
 
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -60,6 +61,29 @@ bool words_match(uint32_t at, const uint32_t* w, size_t n, const char* what) {
   return true;
 }
 
+// EngineFrameRateSwitch .. + 0x94: the settings code's switch to 20 / 30 / 60 while running.
+const uint32_t kSwitchWords[] = {
+    0x80040004, 0x2C00001E, 0x900D8180, 0x41820044, 0x40800010, 0x2C000014,
+    0x41820014, 0x48000760, 0x2C00003C, 0x41820050, 0x48000754, 0xC00287C8,
+    0x3C608062, 0x38800014, 0x38000003, 0x3863F3D8, 0x908DBB78, 0xD00DBB7C,
+    0x90030008, 0x48000730, 0xC00287CC, 0x3C608062, 0x3880001E, 0x38000002,
+    0x3863F3D8, 0x908DBB78, 0xD00DBB7C, 0x90030008, 0x4800070C, 0xC00287D0,
+    0x3C608062, 0x3880003C, 0x38000001, 0x3863F3D8, 0x908DBB78, 0xD00DBB7C,
+    0x90030008, 0x480006E8};
+
+void put32(uint32_t ea, uint32_t v) {
+  v = bswap32(v);
+  std::memcpy(host(ea), &v, 4);
+}
+// What the settings code stores for a rate (case 0x61 of FUN_8008BD5C). Guest thread.
+void switch_rate(uint32_t fps) {
+  put32(sym::EngineFrameRate, fps);
+  put32(sym::EngineFpsInt, fps);
+  put32(sym::EngineFpsTarget, std::bit_cast<uint32_t>(float(fps)));
+  put32(sym::EngineRetracesPerFrame, 60 / fps);
+}
+uint32_t g_idle_fps = 0;  // WRC_IDLE_FPS, 0 = off
+
 void start_probe() {
   std::thread([] {
     using clock = std::chrono::steady_clock;
@@ -73,7 +97,7 @@ void start_probe() {
       float game = bef(sym::GameClock), dt = bef(sym::GameFrameDt);
       uint32_t setting = be32(sym::EngineFrameRate);
       if (setting != last_setting)
-        log_write(LogLevel::Warn, "frame rate: the game changed its setting %u -> %u", last_setting, setting);
+        log_write(LogLevel::Warn, "frame rate: the setting changed %u -> %u", last_setting, setting);
       log_write(LogLevel::Info, "frame rate: setting %u, game clock x%.4f of wall time (+%.3f s in %.3f s), dt %.2f ms",
                 setting, wall > 0 ? (game - last_game) / wall : 0.0, game - last_game, wall, dt * 1000.0);
       last = now;
@@ -102,7 +126,33 @@ void frame_rate_init() {
       log_write(LogLevel::Info, "frame rate: engine set to its 60 fps mode (WRC_FPS=60)");
     }
   }
+  if (const char* i = std::getenv("WRC_IDLE_FPS"); i && *i && std::strcmp(i, "0")) {
+    const int v = std::atoi(i);
+    if (v != 20 && v != 30)
+      log_write(LogLevel::Warn, "frame rate: WRC_IDLE_FPS=%s not supported (20, 30 or 0): off", i);
+    else if (words_match(sym::EngineFrameRateSwitch, kSwitchWords, std::size(kSwitchWords), "frame-rate switch"))
+      g_idle_fps = uint32_t(v);
+  }
   if (probe) start_probe();
+}
+
+// The pause menu draws the whole scene every frame and blurs it on top, so a game left paused costs
+// more GPU time than play (docs/PERFORMANCE.md "Paused and idle").
+void frame_rate_idle(bool paused, bool active) {
+  if (!g_idle_fps) return;
+  constexpr uint32_t kPolls = 3000;  // 30 s at 100 Hz
+  static uint32_t quiet = 0, normal = 0;  // normal: the rate to go back to, 0 = not slowed down
+  quiet = (paused && !active) ? quiet + 1 : 0;
+  const uint32_t now = be32(sym::EngineFrameRate);
+  if (!normal && quiet >= kPolls && now > g_idle_fps && now <= 60) {
+    normal = now;
+    switch_rate(g_idle_fps);
+    log_write(LogLevel::Info, "frame rate: paused without input for 30 s: %u -> %u fps", normal, g_idle_fps);
+  } else if (normal && !quiet) {
+    if (now == g_idle_fps) switch_rate(normal);  // else the game has set its own rate meanwhile
+    log_write(LogLevel::Info, "frame rate: back to %u fps", be32(sym::EngineFrameRate));
+    normal = 0;
+  }
 }
 
 }  // namespace wrc::os

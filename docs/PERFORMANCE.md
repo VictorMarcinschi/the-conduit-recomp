@@ -755,3 +755,21 @@ in bursts when new areas appear (up to 38,599 draws on the uber shader in 5 s) w
 windows. Single long frames would not show in 5 s averages.
 
 Left, in the same frame with both (profiled): world pass ~4.3 ms, copies ~1.9 ms.
+
+## Paused and idle (2026-12-25)
+
+The GPU load does not grow with time: in live run visspec1 the pause menu took 9.0 ms per frame at 4K
+in every 5 s window from 50 s to 721 s, against 5.0 ms just before pausing. **The pause menu itself is the
+cost**: the game goes on drawing the whole scene 60 times a second and blurs it with the depth-of-field path
+the scope also uses. Captures idletrace XFB 2300 (play) and 3000 (paused), `WRC_GPU_PROFILE=1` at 4K:
+world pass the same (2.46 / 2.48 ms); new when paused are the full-screen composite (1.69 ms), two more
+full-screen passes (0.49 ms each), the menu, and 11 instead of 6 full-size copies tiled for
+guest memory (0.52 against 0.24 ms).
+
+`WRC_IDLE_FPS=20` (or 30; opt-in until seen live): after 30 s in the pause menu with nothing pressed or
+moved the engine runs at that rate, through the four values its own settings code stores (case 0x61 of
+FUN_8008BD5C, code bytes checked first); any input or unpausing brings the old rate back at the next poll
+(10 ms). Play and cutscenes are never slowed down.
+
+Run idlelong (03_01, 4K, headless): 60 -> 20 fps 31 s after the last input, GPU busy 54 % -> 17 %, back to
+60 fps in the poll that saw the next press 279 s later; game clock x1.00 throughout, no audio underruns.

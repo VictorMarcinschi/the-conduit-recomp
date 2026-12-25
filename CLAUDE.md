@@ -350,3 +350,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-25: **Input after a long pause fixed** (docs/INPUT.md "After a long pause"): WPAD disconnected the
   virtual remote after 5 minutes without a change; its sleep timer is now 0, and a button press reconnects a dropped
   remote. Checked headless (310 s idle); not seen live.
+- 2026-12-25: **Idle pause menu, opt-in** (`WRC_IDLE_FPS=20`, docs/PERFORMANCE.md "Paused and idle"): the pause menu
+  costs more GPU than play (whole scene + blur: 9.0 against 5.0 ms at 4K). After 30 s without input the
+  engine's own 20 fps mode: GPU busy 54 % -> 17 % headless. Live look open.

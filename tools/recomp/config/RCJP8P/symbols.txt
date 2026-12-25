@@ -83,6 +83,12 @@ CameraFov                     0x0000011C
 EngineFrameRate               0x8074A3E0
 EngineFrameRateInit           0x8005F398
 EngineFrameUpdate             0x800DD6E8
+# The settings code's own switch at run time (case 0x61 of FUN_8008BD5C, bytes checked before use):
+# stores the setting, the int fps, the limiter's target (float) and the retraces per frame
+EngineFrameRateSwitch         0x8008F21C
+EngineFpsInt                  0x8074DDD8
+EngineFpsTarget               0x8074DDDC
+EngineRetracesPerFrame        0x8061F3E0
 GameFrameDt                   0x80624A44
 GameClock                     0x80624A58
 # Use prompts (docs/INPUT.md "E: interact and ammo crates", runs flashtrace1 / ekey-live): the strat
