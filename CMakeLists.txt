@@ -69,7 +69,8 @@ if(Vulkan_FOUND)
     COMMENT "glslang gx_uber.frag (normals + material)")
   list(APPEND WRC_SHADER_HEADERS "${out}")
   foreach(name efb_encode efb_decode efb_tile efb_down efb_down_z efb_copy_hi efb_down_lin efb_encode_z
-               rt_ao_trace rt_ao_blur rt_ao_apply rt_refl_trace rt_refl_blur)
+               rt_ao_trace rt_ao_blur rt_ao_apply rt_refl_trace rt_refl_blur
+               overlay_blend)
     set(src "${CMAKE_SOURCE_DIR}/runtime/gpu/shaders/${name}.comp")
     set(out "${WRC_SHADER_OUT}/${name}_comp.h")
     add_custom_command(OUTPUT "${out}"
@@ -80,7 +81,8 @@ if(Vulkan_FOUND)
     list(APPEND WRC_SHADER_HEADERS "${out}")
   endforeach()
   add_custom_target(wrc_shaders DEPENDS ${WRC_SHADER_HEADERS})
-  set(WRC_GPU_SOURCES runtime/gpu/renderer.cpp runtime/gpu/materials.cpp runtime/gpu/rt.cpp runtime/gpu/swapchain.cpp runtime/gpu/vertex_loader.cpp runtime/gpu/texture_decode.cpp)
+  set(WRC_GPU_SOURCES runtime/gpu/renderer.cpp runtime/gpu/materials.cpp runtime/gpu/rt.cpp runtime/gpu/swapchain.cpp runtime/gpu/overlay_vk.cpp runtime/gpu/prompts.cpp
+      runtime/gpu/vertex_loader.cpp runtime/gpu/texture_decode.cpp)
 endif()
 
 # --- Host tool: PowerPC (Broadway) -> C++ recompiler -------------------------------------
@@ -118,6 +120,10 @@ add_library(wrc_runtime STATIC
   runtime/ios/bluetooth.cpp
   runtime/input/wiimote.cpp
   runtime/input/input.cpp
+  runtime/core/settings.cpp
+  runtime/input/bindings.cpp
+  runtime/input/pads.cpp
+  runtime/input/controls_overlay.cpp
   runtime/hw/vi.cpp
   runtime/hw/ai.cpp
   runtime/hw/dsp.cpp
@@ -139,7 +145,7 @@ set(WRC_HOT_SOURCES runtime/cpu/cpu_helpers.cpp runtime/cpu/dispatch.cpp runtime
     runtime/core/png.cpp ${WRC_GPU_SOURCES})
 # /Ob2: RelWithDebInfo passes /Ob1, which inlines only functions marked inline.
 set_source_files_properties(${WRC_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2;/Ob2")
-target_link_libraries(wrc_runtime PUBLIC xinput ole32)
+target_link_libraries(wrc_runtime PUBLIC xinput ole32 user32 gdi32)
 target_compile_definitions(wrc_runtime PUBLIC WRC_TRACE_ENTRY=$<BOOL:${WRC_TRACE_ENTRY}> WRC_DEV_CHECKS=$<BOOL:${WRC_DEV_CHECKS}>
                                               WRC_HAVE_VULKAN=$<BOOL:${Vulkan_FOUND}>)
 if(Vulkan_FOUND)
@@ -167,7 +173,7 @@ endif()
 
 # --- The game executable -----------------------------------------------------------------
 add_executable(conduit launcher/main.cpp launcher/selftest.cpp launcher/window.cpp)
-target_link_libraries(conduit PRIVATE wrc_runtime user32 gdi32)
+target_link_libraries(conduit PRIVATE wrc_runtime user32 gdi32 msimg32)
 if(WRC_GENERATED_SOURCES)
   target_link_libraries(conduit PRIVATE wrc_guest)
 endif()
@@ -189,11 +195,17 @@ endif()
 # Standalone GX capture replay (Phase 5): same parser as the game, no guest code.
 # With Vulkan it also renders: the same renderer as the game, PNG of every EFB->XFB copy.
 add_executable(gxreplay tools/gxreplay/main.cpp runtime/gx/gx_core.cpp runtime/core/log.cpp runtime/core/png.cpp
-               ${WRC_GPU_SOURCES})
+               runtime/input/bindings.cpp runtime/input/controls_overlay.cpp ${WRC_GPU_SOURCES})
 target_include_directories(gxreplay PRIVATE runtime)
+target_link_libraries(gxreplay PRIVATE user32 gdi32 ole32)
 if(Vulkan_FOUND)
   target_link_libraries(gxreplay PRIVATE Vulkan::Vulkan)
   target_include_directories(gxreplay PRIVATE "${WRC_SHADER_OUT}")
   target_compile_definitions(gxreplay PRIVATE WRC_HAVE_VULKAN=1)
   add_dependencies(gxreplay wrc_shaders)
+endif()
+
+# --- TheConduit.exe: the launcher (frontend/, docs/LAUNCHER.md) ---------------------------
+if(Vulkan_FOUND)
+  add_subdirectory(frontend)
 endif()

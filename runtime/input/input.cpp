@@ -10,7 +10,6 @@
 #include "input/input.h"
 
 #include <windows.h>
-#include <xinput.h>
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +25,9 @@
 
 #include "core/log.h"
 #include "cpu/guest.h"
+#include "input/bindings.h"
+#include "input/controls_overlay.h"
+#include "input/pads.h"
 #include "os/guest_call.h"
 #include "os/title_symbols.h"
 
@@ -65,7 +67,7 @@ float g_look_sens = 1.0f;
 std::atomic<bool> g_captured{false};  // the window has the mouse captured
 std::atomic<bool> g_gameplay{false};  // menu (false) or gameplay (true) bindings
 std::atomic<int> g_cap_req{0};        // for the window thread: 1 capture, -1 release
-std::atomic<bool> g_manual_release{false};  // F1 released the mouse during gameplay
+std::atomic<bool> g_manual_release{false};  // F2 released the mouse during gameplay
 // Gameplay = the player strat reads the pointer (strat native ass_WiiGetPointerPos, once per game
 // frame while it is in control) or the level word is set, and the pause menu is not up.
 // GameLevelLoaded alone is 0 during all of 04_01's gameplay (run mode0401), so in 04_01 the
@@ -114,6 +116,12 @@ float g_script_mx = 0, g_script_my = 0;  // pad script mx / my: counts per 10 ms
 // 2026-11-14).
 float g_aim_stick_x = 0, g_aim_stick_y = 0;
 uint64_t g_aim_tick = 0;            // g_ticks when the native last took them
+
+std::atomic<int> g_last_device{kDeviceKeyboard};
+void used(int device) {
+  static const char* const name[kDevices] = {"keyboard / mouse", "Xbox controller", "PlayStation controller"};
+  if (g_last_device.exchange(device) != device) log_write(LogLevel::Info, "input: last device now the %s", name[device]);
+}
 
 uint32_t button_bits(const std::string& n) {
   static const struct {
@@ -172,6 +180,28 @@ float to_remote_y(float screen) { return 0.5f + (screen - kCal.cy) / kCal.gy; }
 
 bool key(uint32_t vk) { return (g_keys[(vk >> 6) & 3].load() >> (vk & 63)) & 1; }
 
+// An input of the bindings table (bindings.h): a key or a mouse button; a controller button.
+bool key_down(uint32_t code) {
+  if (!code) return false;
+  return code >= kMouseBase ? (g_mouse_buttons.load() >> (code - kMouseBase)) & 1 : key(code);
+}
+bool bound_key(uint32_t code) {
+  for (int a = 0; a < kActions; ++a)
+    if (binding(a).key[0] == code || binding(a).key[1] == code) return true;
+  return false;
+}
+
+// The meaning of an input that pauses in gameplay and goes back in menus is fixed when it goes down: pausing
+// flips the mode while Esc is still held, and Esc must not then turn into Back (which resumes).
+struct Latch {
+  bool was = false, play = false;
+  bool update(bool down, bool now) {
+    if (down && !was) play = now;
+    was = down;
+    return play;
+  }
+};
+
 uint8_t stick_byte(float v) {  // -1..1 -> nunchuk stick byte (centre 0x80, range about +-0x60)
   v = std::fmax(-1.0f, std::fmin(1.0f, v));
   return uint8_t(std::lround(128.0f + v * 100.0f));
@@ -197,26 +227,92 @@ void shake(uint16_t a[3], uint64_t t, uint16_t rest_z) {  // +-2 g on X / Y at 5
 namespace {
 std::atomic<bool> g_use_prompt{false};
 GuestFn g_orig_call_y = nullptr, g_orig_call = nullptr;
-// A guest C string at ea equal to s (bounded, ea must be in MEM1 / MEM2).
-bool guest_str_is(uint32_t ea, const char* s) {
-  if (!((ea >= 0x80000000u && ea < 0x81800000u - 64) || (ea >= 0x90000000u && ea < 0x94000000u - 64))) return false;
-  return std::strncmp(reinterpret_cast<const char*>(host(ea)), s, 64) == 0;
+bool guest_ptr(uint32_t ea) {
+  return (ea >= 0x80000000u && ea < 0x81800000u - 64) || (ea >= 0x90000000u && ea < 0x94000000u - 64);
 }
-// Args block at r4: movie, function name, (Y: gametext entry, starts with its id string).
+// The function a Flash call names: bare ("vShowInstructionText") or with its movie clip
+// ("_level0.HUD_Common.vShowInstructionText").
+bool flash_function_is(uint32_t ea, const char* name) {
+  if (!guest_ptr(ea)) return false;
+  const char* s = reinterpret_cast<const char*>(host(ea));
+  const size_t n = strnlen(s, 128), k = std::strlen(name);
+  return n < 128 && n >= k && std::strcmp(s + n - k, name) == 0 && (n == k || s[n - k - 1] == '.');
+}
+// A game text's id ("Platform-Wii-53"): the entry is a table of (pointer, 0) pairs: id, English, French,
+// German, Spanish, Italian. Older code here took the entry for the id itself, so no prompt was ever seen
+// and E never opened a crate (found 2026-12-25 in a memory dump of 03_01).
+const char* text_id(CPU& c, uint32_t entry) {
+  if (!guest_ptr(entry) || (entry & 3)) return "";
+  const uint32_t id = rd32(c, entry);
+  if (!guest_ptr(id)) return "";
+  const char* s = reinterpret_cast<const char*>(host(id));
+  return strnlen(s, 64) < 64 ? s : "";
+}
+
+// Dev: WRC_DEV_INSTRUCTION=<text id>:<seconds>[,...]: at those times shows a game text as the HUD's instruction
+// line, as a crate does (to see its button pictures in a headless run).
+uint32_t g_hud_strat = 0, g_hud_movie = 0;  // of the last ass_FlashMovieCall: the HUD's in gameplay
+void dev_instruction(CPU& c) {
+  static std::vector<std::pair<std::string, double>> list = [] {
+    std::vector<std::pair<std::string, double>> l;
+    const char* e = std::getenv("WRC_DEV_INSTRUCTION");
+    std::string all = e ? e : "";
+    for (size_t p = 0; p < all.size();) {
+      const size_t n = std::min(all.find(',', p), all.size()), k = all.find(':', p);
+      if (k < n) l.emplace_back(all.substr(p, k - p), std::atof(all.c_str() + k + 1));
+      p = n + 1;
+    }
+    return l;
+  }();
+  if (list.empty() || !g_gameplay.load() || !g_hud_strat ||
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count() < list.front().second) return;
+  const std::string id = list.front().first;
+  list.erase(list.begin());
+  auto find = [](const void* what, size_t n, uint32_t from, uint32_t align) -> uint32_t {
+    const uint8_t* b = host(0x90000000u);
+    for (uint32_t o = from; o + n < 0x04000000u; o += align)
+      if (b[o] == *static_cast<const uint8_t*>(what) && !std::memcmp(b + o, what, n)) return 0x90000000u + o;
+    return 0;
+  };
+  const uint32_t name = find("vShowInstructionText", 21, 0, 1);
+  uint32_t entry = 0;
+  for (uint32_t s = 0; !entry;) {
+    s = find(id.c_str(), id.size() + 1, s ? s - 0x90000000u + 1 : 0, 1);
+    if (!s) break;
+    const uint8_t be[8] = {uint8_t(s >> 24), uint8_t(s >> 16), uint8_t(s >> 8), uint8_t(s), 0, 0, 0, 0};
+    entry = find(be, 8, 0, 4);
+  }
+  if (!name || !entry) {
+    log_write(LogLevel::Warn, "input: dev instruction %s: not found in this level (function %08X, text %08X)", id.c_str(), name, entry);
+    return;
+  }
+  const CPU save = c;
+  const uint32_t args = (c.r[1] - 0x80) & ~31u;
+  for (uint32_t i = 0; i < 16; ++i) wr32(c, args + 4 * i, i ? 0 : g_hud_movie);
+  wr32(c, args + 4, name);
+  wr32(c, args + 8, entry);
+  c.r[1] = args - 0x20;
+  log_write(LogLevel::Info, "input: dev instruction %s shown (text entry %08X)", id.c_str(), entry);
+  call_guest(c, sym::AssFlashMovieCallY, {g_hud_strat, args, args});
+  c = save;
+}
+
+// Args block at r4: movie, function name, (Y: game text entry).
 void hud_call_y(CPU& c) {
   const uint32_t a = c.r[4];
-  if (guest_str_is(rd32(c, a + 4), "vShowInstructionText")) {
-    const uint32_t y = rd32(c, a + 8);
-    const bool prompt = guest_str_is(y, "Platform-Wii-53") || guest_str_is(y, "Platform-Wii-52");
+  if (flash_function_is(rd32(c, a + 4), "vShowInstructionText")) {
+    const char* id = text_id(c, rd32(c, a + 8));
+    const bool prompt = !std::strcmp(id, "Platform-Wii-53") || !std::strcmp(id, "Platform-Wii-52");
     if (prompt != g_use_prompt.load())
-      log_write(LogLevel::Info, prompt ? "input: use prompt %s up: E = A" : "input: instruction %s replaces the use prompt",
-                reinterpret_cast<const char*>(host(y)));
+      log_write(LogLevel::Info, prompt ? "input: use prompt %s up: E = A" : "input: instruction %s replaces the use prompt", id);
     g_use_prompt = prompt;
   }
   g_orig_call_y(c);
 }
 void hud_call(CPU& c) {
-  if (guest_str_is(rd32(c, c.r[4] + 4), "vHideInstructionText") && g_use_prompt.exchange(false))
+  g_hud_strat = c.r[3];
+  g_hud_movie = rd32(c, c.r[4]);
+  if (flash_function_is(rd32(c, c.r[4] + 4), "vHideInstructionText") && g_use_prompt.exchange(false))
     log_write(LogLevel::Info, "input: use prompt hidden: E = Minus");
   g_orig_call(c);
 }
@@ -335,7 +431,30 @@ void nat_register(std::integer_sequence<int, I...>) {
 }
 }  // namespace
 
+namespace {
+// What a player without a keyboard needs besides the game's own buttons: clicking the left stick shows the
+// controls (unless something is bound to it).
+void pad_system(uint32_t w) {
+  static uint32_t prev = ~0u;
+  static const bool ls_free = [] {
+    for (int a = 0; a < kActions; ++a)
+      if ((binding(a).pad[0] | binding(a).pad[1]) & kPadLS) return false;
+    return true;
+  }();
+  if (ls_free && (w & ~prev & kPadLS)) controls_toggle();
+  prev = w;
+}
+}  // namespace
+
+int last_device() { return g_last_device.load(); }
+bool in_gameplay() { return g_gameplay.load(); }
+
 void input_init(bool devices) {
+  if (const char* p = std::getenv("RECOMPLAUNCHER_PAD"))  // the controller that is plugged in: its pictures from the start
+    g_last_device = !std::strcmp(p, "playstation") ? kDevicePlayStation : !std::strcmp(p, "xbox") ? kDeviceXbox : kDeviceKeyboard;
+  binding(0);  // reads the overrides, logs them
+  controls_set_device_probe(&last_device);
+  if (devices) pads_init();
   use_prompt_init();
   if (const char* e = std::getenv("WRC_NATIVE_TRACE"); e && (*e == '1' || *e == '2'))  // after use_prompt_init: wraps its hooks
     nat_register(std::make_integer_sequence<int, kMaxNat>{});
@@ -356,14 +475,15 @@ void input_init(bool devices) {
     log_write(LogLevel::Info, "input: direct aim on (WRC_DIRECT_AIM=0 off): %.3f degrees per mouse count, crosshair centred",
               g_aim_deg_per_count);
   if (g_mouselook)
-    log_write(LogLevel::Info, "input: mouse look on (WRC_MOUSELOOK=0 off; F1 toggles capture, Esc pause releases / Esc resume captures), sensitivity %.2f",
+    log_write(LogLevel::Info, "input: mouse look on (WRC_MOUSELOOK=0 off; F2 toggles capture, Esc pause releases / Esc resume captures), sensitivity %.2f",
               g_look_sens);
-  log_write(LogLevel::Info, "input: %s", devices ? "keyboard / mouse / XInput pad + script" : "script only (headless)");
+  log_write(LogLevel::Info, "input: %s", devices ? "keyboard, mouse, Xbox and PlayStation controllers + script" : "script only (headless)");
 }
 
 void input_key(uint32_t vk, bool down) {
   vk &= 255;
   if (down) log_once(0x1E000000ull | vk, LogLevel::Info, "input: first press of key 0x%02X%s", vk, g_focused ? "" : " (window not focused: ignored)");
+  if (down && g_focused) used(kDeviceKeyboard);
   uint64_t bit = 1ull << (vk & 63);
   if (down) g_keys[vk >> 6].fetch_or(bit);
   else g_keys[vk >> 6].fetch_and(~bit);
@@ -371,6 +491,7 @@ void input_key(uint32_t vk, bool down) {
 void input_mouse_button(int b, bool down) {
   if (down) log_once(0x1E100000ull | uint32_t(b), LogLevel::Info, "input: first press of mouse button %d%s", b,
                      g_focused ? "" : " (window not focused: ignored)");
+  if (down && g_focused) used(kDeviceKeyboard);
   if (down) g_mouse_buttons.fetch_or(1u << b);
   else g_mouse_buttons.fetch_and(~(1u << b));
 }
@@ -401,11 +522,17 @@ int input_take_capture_request() { return g_cap_req.exchange(0); }
 void input_set_captured(bool c, bool manual) {
   if (c != g_captured.load()) log_write(LogLevel::Info, "input: mouse %s", c ? "captured (mouse look)" : "released");
   g_captured = c;
-  if (manual) g_manual_release = !c;  // F1: stays released until F1 again or the mode changes
+  if (manual) g_manual_release = !c;  // F2: stays released until F2 again or the mode changes
   g_dx = 0;
   g_dy = 0;
 }
 void input_mouse_delta(int dx, int dy) {
+  // A clear move of the mouse, not a bump of the desk, hands the prompts back to it.
+  static int moved = 0;
+  static ULONGLONG since = 0;
+  const ULONGLONG now = GetTickCount64();
+  if (now - since > 300) moved = 0, since = now;
+  if ((moved += std::abs(dx) + std::abs(dy)) > 60) used(kDeviceKeyboard);
   g_dx.fetch_add(dx);
   g_dy.fetch_add(dy);
 }
@@ -437,112 +564,97 @@ void input_poll(RemoteState& st) {
   if (g_ticks - g_aim_tick > 20) g_aim_cx = g_aim_cy = 0;
 
   if (g_devices) {
-    // Bindings (2026-11-10; game actions from its Controller Layout screen, "Ford"
-    // preset): docs/INPUT.md. Some keys differ between menus and gameplay (g_gameplay: Esc and
-    // pad B go back in menus; Esc / Start pause and pad B crouches in gameplay).
-    bool play = g_gameplay.load();
-    float stick_rx = 0, stick_ry = 0;
-    bool grenade = false, melee = false, esc = false, start = false, padb = false, moving = false;
-    if (g_focused) {
-      uint32_t mb = g_mouse_buttons.load();
-      if (play) {
-        if (mb & 1) b |= kB;     // shoot
-        if (mb & 2) b |= kDown;  // aim through the scope (zoom, D-pad down; 2026-11-11)
-      } else {                   // menus: point and confirm, right button back
-        if (mb & 1) b |= kA;
-        if (mb & 2) b |= kB;
-      }
-      if (mb & 4) melee = true;
-      if (key('W')) sy += 1;
-      if (key('S')) sy -= 1;
-      if (key('A')) sx -= 1;
-      if (key('D')) sx += 1;
-      moving = key('W') || key('A') || key('S') || key('D');
-      if (key(VK_SPACE) || key(VK_RETURN)) b |= kA;              // jump / confirm
-      if (key('E')) b |= kVUse;                                   // interact / ammo crates (A at a use prompt), else pickup
-      if (key(VK_CONTROL)) b |= kVC;                              // crouch
-      if (key(VK_SHIFT)) b |= kPlus;                              // ASE
-      if (key(VK_TAB)) b |= kOne;                                 // stats
-      if (key('R')) b |= kMinus;                                  // reload / pickup
-      esc = key(VK_ESCAPE);                                       // pause / back (below)
-      // Gameplay keys (2026-11-11): 1 target lock (Z), Q next weapon, Alt spin 180; in menus
-      // 1 stays D-pad up.
-      if (play && key('1')) b |= kVZ;                             // target lock
-      if (play && key('Q')) b |= kRight;                          // next weapon
-      if (play && key(VK_MENU)) b |= kUp;                         // spin 180
-      if ((!play && key('1')) || key(VK_UP)) b |= kUp;            // spin
-      if (key('2') || key(VK_RIGHT)) b |= kRight;                 // next weapon
-      if (key('3') || key(VK_DOWN)) b |= kDown;                   // zoom
-      if (key('4') || key(VK_LEFT)) b |= kLeft;                   // next grenade
-      if (key('G')) grenade = true;
-    }
-    // Xbox pad (first connected), polled at 100 Hz
-    XINPUT_STATE xs;
-    static int pad = -1;
-    if (pad < 0 && g_ticks % 200 == 1) {  // look for a pad every 2 s
-      for (DWORD i = 0; i < 4; ++i)
-        if (XInputGetState(i, &xs) == ERROR_SUCCESS) {
-          pad = int(i);
-          log_write(LogLevel::Info, "input: Xbox pad %d connected", pad);
-          break;
-        }
-    }
-    if (pad >= 0) {
-      if (XInputGetState(DWORD(pad), &xs) != ERROR_SUCCESS) {
-        log_write(LogLevel::Info, "input: Xbox pad %d disconnected", pad);
-        pad = -1;
-      } else {
-        const XINPUT_GAMEPAD& g = xs.Gamepad;
-        auto axis = [](SHORT v, int dead) {
-          if (std::abs(int(v)) < dead) return 0.0f;
-          return float(v) / 32767.0f;
-        };
-        float lx = axis(g.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE), ly = axis(g.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-        stick_rx = axis(g.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-        stick_ry = -axis(g.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);  // screen y grows downwards
-        if (lx || ly) {
-          sx = lx;
-          sy = ly;
-          moving = true;
-        }
-        WORD w = g.wButtons;
-        if (w & XINPUT_GAMEPAD_A) b |= kA;                 // jump / use / confirm
-        padb = (w & XINPUT_GAMEPAD_B) != 0;                // crouch / back (below)
-        if (w & XINPUT_GAMEPAD_X) b |= kMinus;             // reload / pickup
-        start = (w & XINPUT_GAMEPAD_START) != 0;           // pause (below)
-        if (w & XINPUT_GAMEPAD_BACK) b |= kOne;            // stats
-        if (w & XINPUT_GAMEPAD_RIGHT_THUMB) b |= kPlus;    // ASE
-        if (w & XINPUT_GAMEPAD_LEFT_SHOULDER) melee = true;
-        if (w & XINPUT_GAMEPAD_RIGHT_SHOULDER) grenade = true;
-        if (w & XINPUT_GAMEPAD_DPAD_UP) b |= kUp;
-        if (w & XINPUT_GAMEPAD_DPAD_DOWN) b |= kDown;
-        if (w & XINPUT_GAMEPAD_DPAD_LEFT) b |= kLeft;
-        if (w & XINPUT_GAMEPAD_DPAD_RIGHT) b |= kRight;
-        if (g.bRightTrigger > 64) b |= kB;                 // shoot
-        if (g.bLeftTrigger > 64) b |= kVZ;                 // target lock
-      }
-    }
-
-    // Menu / gameplay from the game itself (title symbols, found by memory diffs): gameplay while
-    // a level is loaded and the pause menu is not up. (A byte of 0x8074CF94 used before was part
-    // of a 32-bit value, not a flag: it flipped when 01_02 streamed in and left menu bindings on.)
-    bool want_play = game_wants_play();
+    // Bindings: the table in bindings.h in gameplay; in menus the fixed inputs below, and the actions whose
+    // inputs are not among them (docs/INPUT.md). Menu / gameplay comes from the game itself (title symbols,
+    // found by memory diffs): gameplay while a level is loaded and the pause menu is not up. (A byte of
+    // 0x8074CF94 used before was part of a 32-bit value, not a flag: it flipped when 01_02 streamed in and
+    // left menu bindings on.)
+    const bool want_play = game_wants_play();
     if (want_play != g_gameplay.load()) set_mode(want_play);
-    play = want_play;
-    // Esc: pause in gameplay (Wii 2), back in menus (Wii B). Start: pause (Wii 2). Pad B: crouch in
-    // gameplay, back in menus.
-    // The meaning is fixed when the key goes down: pausing flips the mode while Esc is still held,
-    // and Esc must not then turn into Back (which resumes).
-    static uint32_t esc_bits = 0, padb_bits = 0;
-    static bool esc_was = false, padb_was = false;
-    if (esc && !esc_was) esc_bits = play ? kTwo : kB;
-    if (padb && !padb_was) padb_bits = play ? kVC : kB;
-    esc_was = esc;
-    padb_was = padb;
-    if (esc) b |= esc_bits;
-    if (start) b |= kTwo;
-    if (padb) b |= padb_bits;
-    // A mouse released by hand (F1) or by focus loss is captured again when gameplay has focus
+    const bool play = want_play;
+    const PadState ps = pads_read();
+    uint32_t pw = ps.buttons;
+    if (ps.lt > 0.25f) pw |= kPadLT;
+    if (ps.rt > 0.25f) pw |= kPadRT;
+    auto axis = [](float v, float dead) { return std::fabs(v) < dead ? 0.0f : v; };
+    const float lx = axis(ps.lx, 0.24f), ly = axis(ps.ly, 0.24f);  // XInput's recommended dead zones
+    const float stick_rx = axis(ps.rx, 0.265f), stick_ry = -axis(ps.ry, 0.265f);  // screen y grows downwards
+    if (pw || lx || ly || stick_rx || stick_ry) used(ps.style == kStylePlayStation ? kDevicePlayStation : kDeviceXbox);
+    pad_system(pw);
+
+    static Latch esc_l, back_l, pause_key_l[2], pause_pad_l[2];
+    const Binding& pause = binding(kActPause);
+    const bool foc = g_focused.load();
+    auto kd = [&](uint32_t code) { return foc && key_down(code); };
+    const bool esc_play = esc_l.update(kd(VK_ESCAPE), play), back_play = back_l.update((pw & kPadB) != 0, play);
+    bool pausing = false;
+    for (int i = 0; i < 2; ++i) {
+      const bool k = kd(pause.key[i]), p = (pw & pause.pad[i]) != 0;
+      const bool kp = pause_key_l[i].update(k, play), pp = pause_pad_l[i].update(p, play);
+      // Start (or another key than the menus' own) also leaves the pause menu, as Wii 2 does.
+      pausing |= k && (kp || pause.key[i] != VK_ESCAPE);
+      pausing |= p && (pp || pause.pad[i] != kPadB);
+    }
+    // Is an input one of the menus' own?
+    auto menu_key = [](uint32_t c) {
+      return c == kMouseBase || c == kMouseBase + 1 || c == VK_RETURN || c == VK_SPACE || c == VK_ESCAPE || c == VK_BACK ||
+             (c >= VK_LEFT && c <= VK_DOWN) || (c >= '1' && c <= '4');
+    };
+    constexpr uint32_t kMenuPad = kPadA | kPadB | kPadX | kPadUp | kPadDown | kPadLeft | kPadRight;
+    auto held = [&](int a) {
+      const Binding& d = binding(a);
+      for (int i = 0; i < 2; ++i) {
+        const uint32_t k = d.key[i], p = d.pad[i];
+        // Esc and pad B count for an action only when they went down in gameplay.
+        if (kd(k) && (k == VK_ESCAPE ? esc_play : play || !menu_key(k))) return true;
+        if ((pw & p) && (p == kPadB ? back_play : play || !(p & kMenuPad))) return true;
+      }
+      return false;
+    };
+    if (pausing) b |= kTwo;
+    if (play) {
+      if (held(kActShoot)) b |= kB;
+      if (held(kActJump)) b |= kA;
+      if (held(kActLock)) b |= kVZ;
+      if (held(kActZoom)) b |= kDown;
+      if (held(kActSpin)) b |= kUp;
+      if (held(kActNextWeapon)) b |= kRight;
+      if (held(kActNextGrenade)) b |= kLeft;
+    } else {  // point and confirm, right button back
+      if (kd(kMouseBase) || kd(VK_RETURN) || kd(VK_SPACE) || (pw & kPadA)) b |= kA;
+      if (kd(kMouseBase + 1)) b |= kB;
+      if (kd(VK_BACK) || (pw & kPadX)) b |= kMinus;
+      if (kd('1') || (pw & kPadUp)) b |= kUp;
+      if (kd('2') || (pw & kPadRight)) b |= kRight;
+      if (kd('3') || (pw & kPadDown)) b |= kDown;
+      if (kd('4') || (pw & kPadLeft)) b |= kLeft;
+    }
+    if (kd(VK_ESCAPE) && !esc_play) b |= kB;
+    if ((pw & kPadB) && !back_play) b |= kB;
+    // The arrow keys are the D-pad everywhere unless an action has them.
+    static const struct {
+      uint32_t vk, bit;
+    } kArrow[] = {{VK_UP, kUp}, {VK_RIGHT, kRight}, {VK_DOWN, kDown}, {VK_LEFT, kLeft}};
+    for (const auto& ar : kArrow)
+      if (kd(ar.vk) && (!play || !bound_key(ar.vk))) b |= ar.bit;
+    if (held(kActCrouch)) b |= kVC;
+    if (held(kActAse)) b |= kPlus;
+    if (held(kActScore)) b |= kOne;
+    if (held(kActReload)) b |= kMinus;
+    if (held(kActUse)) b |= kVUse;  // A at a use prompt, else Minus (resolved below)
+    const bool melee = held(kActMelee), grenade = held(kActGrenade);
+
+    bool moving = false;
+    if (held(kActForward)) sy += 1, moving = true;
+    if (held(kActBackward)) sy -= 1, moving = true;
+    if (held(kActLeft)) sx -= 1, moving = true;
+    if (held(kActRight)) sx += 1, moving = true;
+    if (lx || ly) {
+      sx = lx;
+      sy = ly;
+      moving = true;
+    }
+    // A mouse released by hand (F2) or by focus loss is captured again when gameplay has focus
     // and the player moves or clicks.
     if (play && g_mouselook && g_focused && !g_captured.load() && !g_manual_release.load() &&
         (moving || (g_mouse_buttons.load() & 3)))
@@ -558,7 +670,7 @@ void input_poll(RemoteState& st) {
 
     // Pointer
     g_aim_stick_x = g_aim_stick_y = 0;  // set again below while direct aim is in gameplay
-    if (!g_focused && pad < 0) {
+    if (!g_focused && !ps.connected) {
       g_ptr_x = g_ptr_y = 0.5f;  // no focus: centre (see input_focus)
     } else if (play && g_direct_aim) {
       // Direct aim: the pointer stays at the centre (the native returns the centre to the player
@@ -784,6 +896,7 @@ namespace wrc::hle {
 // angles are turned by the mouse first. The original's bytes are checked once: on a mismatch
 // (not this build of the game) direct aim stays off.
 void ass_WiiGetPointerPos(CPU& c) {
+  input::dev_instruction(c);
   static const bool bytes_ok = [&] {
     static const uint32_t expect[] = {0x9421FFE0, 0x7C0802A6, 0x90010024, 0x93E1001C, 0x7C9F2378, 0x80850000,
                                       0x806DAC88, 0x4BF19565, 0x2C030000, 0x41820044, 0x80830EC4, 0x38000000,

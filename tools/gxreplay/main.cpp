@@ -19,6 +19,7 @@
 #include "gx/capture.h"
 #include "gx/gx.h"
 #if WRC_HAVE_VULKAN
+#include "gpu/prompts.h"
 #include "gpu/renderer.h"
 #include "gpu/vertex_loader.h"
 #include "gpu/texture_decode.h"
@@ -147,9 +148,23 @@ void dump_textures() {
     g_dumped[addr] = 1;
     std::vector<uint32_t> px(size_t(w) * h, 0);
     if (!gpu::decode_texture(fmt, w, h, replay_mem(addr), tmem() + ((tl & 0x3FF) << 9), (tl >> 10) & 3, px.data())) continue;
-    char name[64];
+    char name[96];
+    // The renderer's content hash (renderer.cpp hash64 over all levels' bytes): names a picture in tables
+    // (gpu/prompts.cpp, materials.txt).
+    uint32_t bytes = 0, levels = 1;
+    if ((g.bp[m < 4 ? 0x80 + m : 0xA0 + m - 4] >> 5) & 3) levels = ((g.bp[m < 4 ? 0x84 + m : 0xA4 + m - 4] >> 8) & 0xFF) / 16 + 1;
+    for (uint32_t l = 0; l < levels; ++l) bytes += gpu::level_bytes(fmt, std::max(1u, w >> l), std::max(1u, h >> l));
+    uint64_t hh = 0xCBF29CE484222325ull;
+    const uint8_t* tp = replay_mem(addr);
+    size_t ti = 0;
+    for (; ti + 8 <= bytes; ti += 8) {
+      uint64_t q;
+      std::memcpy(&q, tp + ti, 8);
+      hh = (hh ^ q) * 0x100000001B3ull;
+    }
+    for (; ti < bytes; ++ti) hh = (hh ^ tp[ti]) * 0x100000001B3ull;
     if (watched) std::snprintf(name, sizeof name, ".watch_draw%llu_map%u_f%X_%ux%u.png", (unsigned long long)g_draw_index, m, fmt, w, h);
-    else std::snprintf(name, sizeof name, ".tex_%08X_f%X_%ux%u.png", addr, fmt, w, h);
+    else std::snprintf(name, sizeof name, ".tex_%08X_f%X_%ux%ux%u_%016llX.png", addr, fmt, w, h, levels, (unsigned long long)hh);
     std::string path = g_png_base + name;
     write_png_rgba(path.c_str(), w, h, px.data());
   }
@@ -285,6 +300,8 @@ int main(int argc, char** argv) {
       g_skip_hi = dash ? std::strtoull(dash + 1, nullptr, 10) : g_skip_lo;
     }
     if (!std::strcmp(argv[i], "--no-render")) render = false;
+    // --gameplay: button pictures (WRC_PROMPTS=1) by the gameplay bindings instead of the menus'
+    if (!std::strcmp(argv[i], "--gameplay")) wrc::gpu::prompts::set_sources(nullptr, [] { return true; });
     // --bench N: the frame N more times in the same renderer, as fast as it goes, and the time per
     // frame (command processing + recording + waiting for the GPU at the frame's copies): a steady
     // measure of what a change costs, without the game. The first three repeats warm up.

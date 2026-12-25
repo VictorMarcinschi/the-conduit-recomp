@@ -1,0 +1,17 @@
+#version 450
+// The controls overlay (input/controls_overlay.h) blended over the picture in the presenter: one buffer,
+// overlay pixels at [0, n), the picture's pixels under the panel at [n, 2n), both in the swapchain's byte
+// order; the result replaces the picture's. Same arithmetic as input::controls_blend.
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer Px { uint px[]; };
+layout(push_constant) uniform Push { uint n; uint alpha; } pc;
+
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if (i >= pc.n) return;
+  const uvec4 sh = uvec4(0u, 8u, 16u, 24u);
+  const uvec4 o = (uvec4(px[i]) >> sh) & 0xFFu;
+  const uvec4 s = (uvec4(px[pc.n + i]) >> sh) & 0xFFu;
+  const uvec4 r = (o * pc.alpha + s * (255u - pc.alpha) + 127u) / 255u;
+  px[pc.n + i] = r.x | (r.y << 8) | (r.z << 16) | 0xFF000000u;
+}

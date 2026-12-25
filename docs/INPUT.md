@@ -5,7 +5,12 @@ The game's own Bluetooth / WPAD / KPAD stack talks to a virtual Wii Remote + Nun
 remote's state at 100 Hz from the PC devices. Headless runs read only the pad script, never the
 player's keyboard, mouse or pad.
 
-## Bindings (2026-11-10)
+## Bindings (2026-11-10; one table since 2026-12-25)
+
+The table is `runtime/input/bindings.cpp`: it feeds the input layer, the F1 controls map and the button pictures
+(docs/PROMPTS.md). The launcher's Controls page changes it, or `WRC_KEYS="crouch=C,melee=V|Mouse4"` /
+`WRC_PAD="crouch=RS"` (`|`: two inputs, `none`: unbound). PlayStation controllers (DualShock 4, DualSense) are read
+over HID (`runtime/input/pads.cpp`), others over XInput; the device used last decides pictures and F1's page.
 
 Game actions are the game's own default layout (Options > Control Options > Controller Layout,
 preset "Ford"): D-pad up Spin, right Next weapon, down Zoom, left Next grenade; A Jump (and
@@ -22,7 +27,7 @@ Throw grenade. Home is not mapped.
 | Target lock (Z)              | 1 (gameplay)                      | left trigger        |
 | Crouch (C)                   | Ctrl                              | B (gameplay)        |
 | Reload / pickup (Minus)      | R; E away from use prompts        | X                   |
-| Interact / ammo crates (A at a "<JUMP> to ..." prompt) | E (open, see below); Enter / Space work | A |
+| Interact / ammo crates (A at a "<JUMP> to ..." prompt) | E, Enter, Space | A |
 | ASE (Plus)                   | Shift                             | right stick click   |
 | Score (1, multiplayer only)  | Tab                               | Back / Select       |
 | Pause (2)                    | Esc (gameplay)                    | Start               |
@@ -54,13 +59,13 @@ flipped when 01_02 streamed in and left the menu bindings on, live run liveaim.)
 of Esc and pad B is fixed when the key goes down (pausing flips the mode while Esc is held).
 Headless runs log the mode too (`input: gameplay mode` / `menu mode`).
 
-## E: interact and ammo crates (2026-11-11, OPEN: E does not open crates yet)
+## E: interact and ammo crates (2026-11-11, fixed 2026-12-25, to confirm at a real crate)
 
 The Wii game asks for A at ammo crates ("<JUMP> to get Human ammunition", gametext
 Platform-Wii-53) and other use spots ("<JUMP> to interact", Platform-Wii-52); A is also jump, so
 E cannot simply be A. Goal: E presses **A while such a prompt is up**, otherwise Minus (reload /
 pickup). The meaning is fixed when E goes down. Live test 2026-11-11: crates still open only with
-Enter; parked until the end.
+Enter.
 
 - Player and crate scripts read buttons inside the strat VM (the player calls no controller native
   in gameplay), so a crate press and a jump look the same to the input layer; the HUD shows the
@@ -73,11 +78,11 @@ Enter; parked until the end.
   first version hooked those, wrongly.)
 - runtime/input/input.cpp wraps both natives at start (bytes and table entries checked; on a
   mismatch an error is logged and E stays Minus) and calls the originals via
-  `generated_function()`. **Open bug:** in ekey-live3 the hooks installed without error and the
-  trace saw the Show call, but the hook never logged `input: use prompt ... up`, so E stayed Minus.
-  Next step: log the first calls the hook sees (r3 / r4 / r5 and the name word) in a headless run
-  (`vHideInstructionText` / other `ass_FlashMovieCall` calls happen in 03_02 too), and check that
-  the VM really calls natives through `lookup()` at call time and that r4 (not r5) holds the args.
+  `generated_function()`. **Why E stayed Minus until 2026-12-25:** the hook compared the wrong words. The Flash
+  function's name comes with its path (`_level0.HUD_Common.vShowInstructionText`), and the text argument is an entry
+  whose first word points to the id. Now the last part of the name counts and the id is read through the entry.
+  Run ingame-keyboard (03_02, the crate's text shown by `WRC_DEV_INSTRUCTION`): `use prompt Platform-Wii-53 up: E = A`,
+  and gone when another text replaces it.
 - Pad scripts: button `e` behaves like the E key. Headless run ekey2: `e` sends Minus, no jump.
 
 `WRC_NATIVE_TRACE=1` (dev): wraps every strat native (native table 0x8055DC28..0x805624F0, about
@@ -87,8 +92,8 @@ with the strings they point to (`flashtrace:`).
 
 ## Mouse look (default on since 2026-11-10; `WRC_MOUSELOOK=0` turns it off)
 
-- The mouse is captured in gameplay and free in menus (see above). F1 releases / captures by
-  hand; switching windows releases it, and moving or clicking in gameplay captures it again.
+- The mouse is captured in gameplay and free in menus (see above). F2 releases / captures by
+  hand (F1 until 2026-12-25; F1 now shows the controls); switching windows releases it, and moving or clicking in gameplay captures it again.
 - While captured: mouse motion turns the view (left = shoot, right = target lock).
 - How: raw mouse motion (WM_INPUT) and the right stick set the Wii pointer's offset from the
   screen centre (mouse: in proportion to its speed, smoothed over ~3 polls at 100 Hz). The game

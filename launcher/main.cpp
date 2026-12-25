@@ -1,5 +1,6 @@
 // Entry point of the recompiled game.
-//   conduit [--headless] [--seconds N] [--gamedata DIR] [--user DIR] [--log FILE] [--selftest threads]
+//   conduit [--headless] [--seconds N] [--gamedata DIR] [--user DIR] [--log FILE] [--selftest NAME]
+//   self-tests: threads, bindings, settings, pads, controls, prompts (pictures go next to the log)
 #include <windows.h>
 
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include "core/log.h"
 #include "core/profiler.h"
 #include "core/memory.h"
+#include "core/settings.h"
 #include "cpu/guest.h"
 
 #if WRC_HAVE_GENERATED
@@ -22,8 +24,12 @@
 #include "audio/audio_out.h"
 #include "gx/capture.h"
 #include "gx/present.h"
+#include "input/bindings.h"
+#include "input/controls_overlay.h"
 #include "input/input.h"
+#include "input/pads.h"
 #if WRC_HAVE_VULKAN
+#include "gpu/prompts.h"
 #include "gpu/renderer.h"
 #endif
 #include "window.h"
@@ -155,12 +161,25 @@ int main(int argc, char** argv) {
   WRC_INFO("The Conduit (RCJP8P / RCJE8P) static recompilation");
   WRC_INFO("gamedata=%s user=%s headless=%d seconds=%.1f vulkan=%d generated=%d", opt.gamedata.c_str(),
            opt.userdata.c_str(), opt.headless, opt.seconds, WRC_HAVE_VULKAN, WRC_HAVE_GENERATED);
+  if (!opt.headless && opt.selftest.empty())  // the launcher's settings; a variable set outside wins
+    WRC_INFO("%s", wrc::settings::apply(opt.userdata).c_str());
   apply_pc_defaults(opt.headless);
 #if !WRC_HAVE_GENERATED
   WRC_WARN("no generated guest code linked (run the recompiler on the extracted main.dol first)");
   return 0;
 #else
   wrc::crash_handler_install();
+  if (!opt.selftest.empty() && opt.selftest != "threads") {  // these need no game
+    const std::string dir = opt.log.empty() ? "logs/selftest" : std::filesystem::path(opt.log).parent_path().string();
+    if (opt.selftest == "bindings") return wrc::input::selftest_bindings();
+    if (opt.selftest == "settings") return wrc::settings::selftest(dir);
+    if (opt.selftest == "pads") return wrc::input::selftest_pads();
+    if (opt.selftest == "controls") return wrc::input::selftest_controls(dir);
+#if WRC_HAVE_VULKAN
+    if (opt.selftest == "prompts") return wrc::gpu::prompts::selftest(dir.c_str());
+#endif
+    wrc::fatal("unknown self-test '%s'", opt.selftest.c_str());
+  }
   const char* merr = nullptr;
   if (!wrc::memory_init(&merr)) wrc::fatal("guest memory: %s", merr);
   std::string dol = find_dol(opt.gamedata), err;
@@ -183,7 +202,6 @@ int main(int argc, char** argv) {
   wrc::os::interrupts_init();
 
   if (opt.selftest == "threads") return wrc::selftest_threads(boot);
-  if (!opt.selftest.empty()) wrc::fatal("unknown self-test '%s'", opt.selftest.c_str());
 
   // Boot: what the apploader / IOS leave behind, then the DOL entry on the boot fiber.
   wrc::os::BootOptions bo;
@@ -198,6 +216,7 @@ int main(int argc, char** argv) {
 #if WRC_HAVE_VULKAN
   if (!std::getenv("WRC_NO_RENDER")) {  // WRC_NO_RENDER=1: parse GX only (Phase 5 behaviour)
     std::string rerr;
+    wrc::gpu::prompts::set_sources(&wrc::input::last_device, &wrc::input::in_gameplay);  // WRC_PROMPTS=1
     if (!wrc::gpu::renderer_init(&rerr)) wrc::fatal("renderer: %s", rerr.c_str());
     wrc::gx::set_before_read(&wrc::gpu::renderer_xfb_settle);  // WRC_FRAME_DEFER: a frame still on its way to the XFB
     // WRC_CAPTURE_DARK=1: capture two frames when the picture turns black after bright frames

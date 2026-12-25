@@ -9,6 +9,7 @@
 //   0x80-0xBB texture maps (TEX_MODE0 / 1, TEX_IMAGE0-3, TLUT).
 #include "gpu/renderer.h"
 #include "gpu/materials.h"
+#include "gpu/prompts.h"
 #include "gpu/rt.h"
 
 #include <windows.h>
@@ -99,6 +100,7 @@ struct Texture {
   uint32_t fmt = 0;
   mat::Stats st;
   std::vector<uint32_t> px0;
+  int prompt = -1;  // the button picture this is the colours of (gpu/prompts.h)
   std::unordered_map<uint64_t, uint32_t> desc;  // sampler key -> descriptor index
 };
 
@@ -273,6 +275,8 @@ struct Vk {
   uint32_t world_pass_i = 0, world_n[4] = {}, world_prev_n[4] = {};
   bool mat_on = false;        // textures are measured for materials (reflections, or the survey)
   bool rt_mat = false;        // WRC_RT_REFL=1: opaque world draws also write the material target (fourth attachment)
+  bool prompts_on = false;    // WRC_PROMPTS: button pictures for the player's device
+  std::unordered_map<int, Texture> prompt_tex;  // prompt_desc: by picture, device, bindings, colours / mask
   Texture* map_tex[8] = {};   // texture_for_map's last answer per map (nullptr: none, or an EFB copy)
   uint32_t world_xf[12] = {}; // its viewport (XF 0x101A-0x101F) and projection (0x1020-0x1025)
   rt::View world_view{};
@@ -712,6 +716,7 @@ uint32_t texture_for_map(uint32_t m) {
     ++v.tex_hashes;
     if (hh != t.hash || t.checked == ~0ull) {
       t.hash = hh;
+      t.prompt = v.prompts_on ? prompts::kind_of(hh, fmt, w, h, levels) : -1;
       upload_texture(t, fmt, src, tlut, tlut_fmt);
       QueryPerformanceCounter(&q2);
       v.tex_upload_s += double(q2.QuadPart - q1.QuadPart) / double(g_qpf.QuadPart);
@@ -742,6 +747,120 @@ uint32_t texture_for_map(uint32_t m) {
   vkUpdateDescriptorSets(v.dev, 1, &w2, 0, nullptr);
   t.desc[skey] = idx;
   return idx;
+}
+
+// ---- button pictures (gpu/prompts.h) ----------------------------------------------------------
+// The descriptor of a prompt icon: its colours, or its coverage as the game's mask textures hold it (green).
+// Uploaded once with its mip chain; the size scale (kIconScale) goes in bits 16+, which the shader divides
+// by for guest texels (TEXS). 0xFFFF: none left.
+uint32_t prompt_desc(int kind, int dev, bool play, bool mask, uint32_t mode0) {
+  Texture& t = v.prompt_tex[((kind * prompts::kDevices + dev) * 2 + play) * 2 + mask];
+  if (!t.im.img) {
+    const prompts::Icon& ic = prompts::icon(kind, dev, play);
+    t.w = ic.w;
+    t.h = ic.h;
+    t.levels = 1;
+    for (uint32_t s = std::max(ic.w, ic.h); s > 1; s >>= 1) ++t.levels;
+    t.im = make_image(t.w, t.h, t.levels, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                      VK_IMAGE_ASPECT_COLOR_BIT);
+    std::vector<std::vector<uint32_t>> lv(t.levels);  // 2 x 2 boxes, colours weighted by coverage
+    lv[0] = ic.px;
+    for (uint32_t l = 1; l < t.levels; ++l) {
+      const uint32_t pw = std::max(1u, t.w >> (l - 1)), ph = std::max(1u, t.h >> (l - 1));
+      const uint32_t lw = std::max(1u, t.w >> l), lh = std::max(1u, t.h >> l);
+      lv[l].resize(size_t(lw) * lh);
+      for (uint32_t y = 0; y < lh; ++y)
+        for (uint32_t x = 0; x < lw; ++x) {
+          uint32_t sum[4] = {};
+          for (uint32_t n = 0; n < 4; ++n) {
+            const uint32_t c = lv[l - 1][size_t(std::min(ph - 1, 2 * y + n / 2)) * pw + std::min(pw - 1, 2 * x + n % 2)];
+            const uint32_t a = c >> 24;
+            for (int k = 0; k < 3; ++k) sum[k] += ((c >> (8 * k)) & 0xFF) * a;
+            sum[3] += a;
+          }
+          uint32_t o = (sum[3] + 2) / 4 << 24;
+          if (sum[3])
+            for (int k = 0; k < 3; ++k) o |= std::min(255u, (sum[k] + sum[3] / 2) / sum[3]) << (8 * k);
+          lv[l][size_t(y) * lw + x] = o;
+        }
+    }
+    for (auto& l : lv)
+      for (uint32_t& c : l)  // opaque colours, the icons' edge colour where there is no coverage
+        c = mask ? (c >> 24) << 8 | 0xFF000000u : (c >> 24 ? c | 0xFF000000u : 0xFF6B5954u);
+    const bool in_render = v.rendering;
+    end_rendering();
+    begin_cmd();
+    VkDeviceSize total = 0;
+    for (auto& l : lv) total += l.size() * 4;
+    VkDeviceSize off = ring(v.upload, total, 16);
+    begin_cmd();  // ring() may have flushed
+    std::vector<VkBufferImageCopy> regions;
+    for (uint32_t l = 0; l < t.levels; ++l) {
+      std::memcpy(v.upload.map + off, lv[l].data(), lv[l].size() * 4);
+      VkBufferImageCopy r{};
+      r.bufferOffset = off;
+      r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+      r.imageExtent = {std::max(1u, t.w >> l), std::max(1u, t.h >> l), 1};
+      regions.push_back(r);
+      off += lv[l].size() * 4;
+    }
+    barrier(t.im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            t.levels);
+    vkCmdCopyBufferToImage(v.cmd, v.upload.buf, t.im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(regions.size()),
+                           regions.data());
+    barrier(t.im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, t.levels);
+    ++v.stats.texture_uploads;
+    if (in_render) begin_rendering();
+    if (!mask)
+      log_write(LogLevel::Info, "prompts: %s drawn for the %s (%s)", prompts::kind_name(kind), prompts::device_name(dev),
+                play ? "gameplay" : "menus");
+  }
+  // the game's wrap modes; trilinear filtering over the icon's levels
+  const uint32_t m0 = (mode0 & 0xF) | 1u << 4 | 6u << 5, m1 = (t.levels - 1) * 16u << 8;
+  const uint64_t skey = uint64_t(m0) | uint64_t(m1) << 24;
+  auto d = t.desc.find(skey);
+  if (d == t.desc.end()) {
+    if (v.next_desc >= kMaxTextures) return 0xFFFF;
+    const uint32_t idx = v.next_desc++;
+    VkDescriptorImageInfo ii{sampler(m0, m1), t.im.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstSet = v.set;
+    w.dstBinding = 2;
+    w.dstArrayElement = idx;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w.pImageInfo = &ii;
+    vkUpdateDescriptorSets(v.dev, 1, &w, 0, nullptr);
+    d = t.desc.emplace(skey, idx).first;
+  }
+  return d->second | prompts::kIconScale << 16;
+}
+
+// A draw with a button picture and its mask bound gets the icon's pair instead (tex: Push::tex). The masks are
+// shared between pictures (A and 1, + and -), so only the pair tells which one is drawn.
+void swap_prompt(uint32_t (&tex)[8]) {
+  int col = -1, mask = -1;
+  for (int m = 0; m < 8; ++m)
+    if (tex[m] != 0xFFFF && v.map_tex[m] && v.map_tex[m]->prompt >= 0) col = m;
+  if (col < 0) return;
+  const Texture& c = *v.map_tex[col];
+  for (int m = 0; m < 8; ++m)
+    if (m != col && tex[m] != 0xFFFF && v.map_tex[m] && v.map_tex[m]->fmt == c.fmt && v.map_tex[m]->w == c.w && v.map_tex[m]->h == c.h) mask = m;
+  if (mask < 0) {
+    log_once(0x7E430000ull | uint32_t(c.prompt), LogLevel::Warn, "prompts: %s drawn without its mask: left as it is", prompts::kind_name(c.prompt));
+    return;
+  }
+  const gx::GxState& g = gx::state();
+  const int dev = prompts::device();
+  const bool play = prompts::gameplay();
+  const uint32_t a = prompt_desc(c.prompt, dev, play, false, g.bp[tex_reg(col, 0x80)]);
+  const uint32_t b = prompt_desc(c.prompt, dev, play, true, g.bp[tex_reg(mask, 0x80)]);
+  if (a == 0xFFFF || b == 0xFFFF) return;
+  tex[col] = a;
+  tex[mask] = b;
 }
 
 // ---- pipelines --------------------------------------------------------------------------------
@@ -1237,6 +1356,7 @@ void on_draw(const gx::Draw& d) {
     uint32_t m = (g.bp[0x27] >> (6 * i)) & 7;
     if (pc.tex[m] == 0xFFFF) pc.tex[m] = texture_for_map(m);
   }
+  if (v.prompts_on) swap_prompt(pc.tex);
 
   v.verts.clear();
   {
@@ -2637,6 +2757,7 @@ bool renderer_init(std::string* err) {
   f12.scalarBlockLayout = VK_TRUE;
   VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
   f2.pNext = &f12;
+  v.prompts_on = prompts::on();
   VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
   dci.pNext = &f2;
   dci.queueCreateInfoCount = 1;

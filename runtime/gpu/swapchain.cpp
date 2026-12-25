@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "gpu/overlay_vk.h"
 #include "gpu/renderer.h"
 #include "gpu/vk_shared.h"
 
@@ -56,6 +57,7 @@ struct Presenter {
   VkFormat fmt = VK_FORMAT_B8G8R8A8_UNORM;
   VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
   VkExtent2D ext{};
+  bool readable = false;  // swapchain images have TRANSFER_SRC usage (controls overlay blend)
   std::vector<VkImage> images;
   std::vector<VkSemaphore> done;
   VkSemaphore acq = VK_NULL_HANDLE;
@@ -205,6 +207,9 @@ bool make_swapchain() {
   ci.imageExtent = e;
   ci.imageArrayLayers = 1;
   ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  // read back under the controls overlay to blend it (gpu/overlay_vk.h); opaque without
+  p.readable = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+  if (p.readable) ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   ci.preTransform = caps.currentTransform;
   ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -277,6 +282,7 @@ void present(const Slot& src, bool cpu) {
   b.dstOffsets[1] = {(W - dw) / 2 + dw, (H - dh) / 2 + dh, 1};
   vkCmdBlitImage(p.cmd, src.img, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                  VK_FILTER_LINEAR);
+  controls_record(p.cmd, dst, p.fmt, (W - dw) / 2, (H - dh) / 2, dw, dh, p.readable);  // F1 (input/controls_overlay.h)
   img_barrier(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
   PCHECK(submit_wait(p.acq, p.done[idx]));

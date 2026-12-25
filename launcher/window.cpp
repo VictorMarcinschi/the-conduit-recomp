@@ -12,11 +12,13 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 
 #include "core/log.h"
 #include "gx/capture.h"
 #include "gx/present.h"
+#include "input/controls_overlay.h"
 #include "input/input.h"
 #if WRC_HAVE_VULKAN
 #include "gpu/renderer.h"
@@ -61,11 +63,11 @@ void set_fullscreen(HWND hwnd, bool on) {
 
 // Mouse look (input_mouselook_enabled): the cursor is hidden and confined to the window while
 // captured; raw mouse motion (WM_INPUT) goes to the input layer. The input layer's menu /
-// gameplay mode asks for capture / release (Esc / Start pause, moving); F1 toggles by hand;
+// gameplay mode asks for capture / release (Esc / Start pause, moving); F2 toggles by hand;
 // focus loss releases. Clicks never capture, so menus keep left click = A.
 bool g_captured = false;
 // The Windows cursor is not drawn over the game (WM_SETCURSOR): gameplay has the crosshair, the
-// menus the game's own pointer. F1 (manual release) brings it back until the next capture.
+// menus the game's own pointer. F2 (manual release) brings it back until the next capture.
 bool g_cursor_free = false;
 void set_capture(HWND hwnd, bool on, bool manual = false) {
   if (on == g_captured) return;
@@ -87,6 +89,34 @@ void set_capture(HWND hwnd, bool on, bool manual = false) {
     }
   }
   input::input_set_captured(on, manual);
+}
+
+// The controls overlay (F1, input/controls_overlay.h) over the picture at input::kControlsAlpha, as the Vulkan
+// presenter draws it (gpu/overlay_vk.cpp).
+void draw_controls(HDC dc, int px, int py, int pw, int ph) {
+  const input::ControlsImage* img = input::controls_image(ph);
+  if (!img || img->w > pw) return;
+  BITMAPINFO bi = {};
+  bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+  bi.bmiHeader.biWidth = img->w;
+  bi.bmiHeader.biHeight = -img->h;  // top-down
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  bi.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  HDC src = bmp ? CreateCompatibleDC(dc) : nullptr;
+  if (!src) {
+    if (bmp) DeleteObject(bmp);
+    return;
+  }
+  std::memcpy(bits, img->bgra.data(), img->bgra.size() * 4);
+  HGDIOBJ old = SelectObject(src, bmp);
+  const BLENDFUNCTION bf{AC_SRC_OVER, 0, BYTE(input::kControlsAlpha), 0};  // constant alpha, the panel's own ignored
+  AlphaBlend(dc, px + (pw - img->w) / 2, py + (ph - img->h) / 2, img->w, img->h, src, 0, 0, img->w, img->h, bf);
+  SelectObject(src, old);
+  DeleteDC(src);
+  DeleteObject(bmp);
 }
 
 void paint(HWND hwnd) {
@@ -118,6 +148,7 @@ void paint(HWND hwnd) {
     SetStretchBltMode(dc, HALFTONE);
     StretchDIBits(dc, (cw - w) / 2, (ch - h) / 2, w, h, 0, 0, g_frame.width, g_frame.height, g_frame.rgba.data(), &bi,
                   DIB_RGB_COLORS, SRCCOPY);
+    draw_controls(dc, (cw - w) / 2, (ch - h) / 2, w, h);
   }
   BitBlt(screen, 0, 0, cw, ch, dc, 0, 0, SRCCOPY);
   SelectObject(dc, old);
@@ -153,7 +184,12 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       break;  // DefWindowProc cleans up
     }
     case WM_KEYDOWN:
-      if (wp == VK_F1 && !(lp & 0x40000000) && input::input_mouselook_enabled()) {
+      if (wp == VK_F1 && !(lp & 0x40000000)) {  // F1: the controls (input/controls_overlay.h)
+        input::controls_toggle();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+      }
+      if (wp == VK_F2 && !(lp & 0x40000000) && input::input_mouselook_enabled()) {
         set_capture(hwnd, !g_captured, true);
         return 0;
       }
@@ -201,10 +237,13 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       // game loop's messages); Alt+F4 and other Alt+key combinations keep the default handling.
       if (wp == VK_MENU || wp == VK_F10) return 0;
       break;
-    case WM_LBUTTONDOWN: input::input_mouse_button(0, true); return 0;  // clicks never capture (F1 / Esc do)
+    case WM_LBUTTONDOWN: input::input_mouse_button(0, true); return 0;  // clicks never capture (F2 / Esc do)
     case WM_LBUTTONUP: input::input_mouse_button(0, false); return 0;
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: input::input_mouse_button(1, msg == WM_RBUTTONDOWN); return 0;
     case WM_MBUTTONDOWN: case WM_MBUTTONUP: input::input_mouse_button(2, msg == WM_MBUTTONDOWN); return 0;
+    case WM_XBUTTONDOWN: case WM_XBUTTONUP:
+      input::input_mouse_button(HIWORD(wp) == XBUTTON1 ? 3 : 4, msg == WM_XBUTTONDOWN);
+      return TRUE;
     case WM_SETFOCUS: input::input_focus(true); return 0;
     case WM_KILLFOCUS:
       set_capture(hwnd, false);
@@ -274,13 +313,14 @@ void start_window() {
 #endif
     log_write(LogLevel::Info, "window: presenting with %s; F11 / Alt+Enter: fullscreen",
               g_vk ? "the Vulkan swapchain" : "GDI");
+    log_write(LogLevel::Info, "window: F1 shows the controls");
     if (want_fs) set_fullscreen(hwnd, true);
     SetTimer(hwnd, 1, 8, nullptr);
     if (input::input_mouselook_enabled()) {
       RAWINPUTDEVICE rid{0x01, 0x02, 0, hwnd};  // generic desktop / mouse
       if (!RegisterRawInputDevices(&rid, 1, sizeof rid))
         log_write(LogLevel::Warn, "window: raw mouse input not available (%lu): no mouse look", GetLastError());
-      log_write(LogLevel::Info, "window: mouse look: F1 captures / releases the mouse, Esc pauses and releases, Esc again resumes");
+      log_write(LogLevel::Info, "window: mouse look: F2 captures / releases the mouse, Esc pauses and releases, Esc again resumes");
     }
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
