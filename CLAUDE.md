@@ -337,7 +337,7 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   and setting.txt from the game ID; setup and `verify_extract.py` check every file against the disc's own hash list
   (`config/RCJE8P/extract_sha1.txt`). Headless with the real files: setup, menus, profile save + reload, 03_01 played at
   30 fps. Seen live (visusa1, 4K / 60 fullscreen, 4 minutes: movies, new profile, mission 1): "Good".
-- 2026-12-25: **Level files in RAM, opt-in** (`WRC_PRELOAD=1`, docs/PERFORMANCE.md last section), after a player
+- 2026-12-25: **Level files in RAM, a PC default** (`WRC_PRELOAD=0` off, launcher setting, setup `-PcOff preload`, docs/PERFORMANCE.md last section), after a player
   report of 80 % drive and GPU load. The game streams 2-3 32 KB reads per second in a level: now 0, for +460 MB of
   memory. Too little to explain 80 %: the player's drive load is unexplained. GPU: 59-93 % busy at 4K on
-  the RTX 5080, 31-42 % at 1080p (capped at 60, no runaway loop). Live look open.
+  the RTX 5080, 31-42 % at 1080p (capped at 60, no runaway loop). Seen live (vispreload1, 03_01): "Good"; a change of chapter not yet seen live.

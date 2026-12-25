@@ -59,8 +59,8 @@ its `meta\icon.bin` is IMD5 + LZ77 (type 0x10) data holding another U8 archive w
 made (launcher/main.cpp `apply_pc_defaults`). The ray-traced AO / bounce light / shadows were defaults
 too until 2026-12-24; now they are opt-in (`-PcOn ao,gi,shadows`). The setup does not change those
 defaults: with the boxes left as they are the shortcuts start `conduit.exe --gamedata <game> --user <user>` directly.
-`-PcOff fps,res,fullscreen,bodies,frames,present|all`, `-PcOn ao,gi,shadows` and `-ResScale 720p|1080p|1440p|4k` write `set` lines into
-`play.cmd` (`WRC_FPS=30`, `WRC_RES_SCALE=1`, `WRC_FULLSCREEN=0`, `WRC_RT_*=1`, `WRC_KEEP_BODIES=0`, `WRC_FRAME_DEFER=0`, `WRC_PRESENT_AT_COPY=0`, or `WRC_PC_DEFAULTS=0`), and the
+`-PcOff fps,res,fullscreen,bodies,frames,present,preload|all`, `-PcOn ao,gi,shadows` and `-ResScale 720p|1080p|1440p|4k` write `set` lines into
+`play.cmd` (`WRC_FPS=30`, `WRC_RES_SCALE=1`, `WRC_FULLSCREEN=0`, `WRC_RT_*=1`, `WRC_KEEP_BODIES=0`, `WRC_FRAME_DEFER=0`, `WRC_PRESENT_AT_COPY=0`, `WRC_PRELOAD=0`, or `WRC_PC_DEFAULTS=0`), and the
 shortcuts then start `cmd.exe /c "<folder>\play.cmd"` minimised (the launcher takes these only as environment
 variables).
 

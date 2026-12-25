@@ -134,6 +134,14 @@
       ]
     },
     {
+      "id": "preload", "label": "Keep Levels in Memory", "group": "Advanced", "in": "args",
+      "help": "Loads a level's files into memory (about 0.4 to 0.7 GB), so the drive isn't read while you play. Movies still stream.",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--set=WRC_PRELOAD=0"] }
+      ]
+    },
+    {
       "id": "console", "label": "Wii Mode", "group": "Advanced", "in": "args",
       "help": "Turns every PC addition off at once: 30 fps, native resolution, a window, no ray tracing.",
       "choices": [
