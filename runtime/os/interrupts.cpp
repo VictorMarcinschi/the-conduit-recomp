@@ -86,6 +86,12 @@ void deliver(CPU& c, uint32_t exception, uint32_t handler) {
   c.msr &= ~kMsrEE;
   c.r[1] = (c.r[1] - 0x400) & ~0xFu;  // keep clear of the interrupted code's frame
   if (setjmp(frame.jb) == 0) {
+#if defined(_M_X64)
+    // Frame 0: longjmp only restores the registers. With a frame it unwinds the stack through
+    // RtlUnwind on every interrupt return (10,400 cycles instead of 300, 3,100 times per
+    // second), and nothing it skips (guest functions, call_guest, OSLoadContext) has a destructor.
+    reinterpret_cast<_JUMP_BUFFER*>(&frame.jb)->Frame = 0;
+#endif
     call_guest(c, handler, {exception, ctx});
     fatal("exception handler 0x%08X returned without OSLoadContext", handler);
   }
