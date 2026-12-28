@@ -381,4 +381,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-26: **Release v0.2.1**: Quit to Desktop in the main menu.
 - 2026-12-28: **Broken textures / lighting after ~30 minutes fixed** (player report; docs/PERFORMANCE.md last section): textures were never released and the table of
   4,096 descriptors ran out, faster with checkpoint reloads. Least recently used ones are now released above 2,048 (`WRC_TEX_BUDGET`). Checked headless with a
-  small table (`WRC_TEX_TABLE`); a long live run is pending (docs/LIVE_TESTS.md). Not released yet.
+  small table (`WRC_TEX_TABLE`); a long live run is pending (docs/LIVE_TESTS.md).
+- 2026-12-28: **v0.2.2 prepared locally, not published**: the texture table fix. The long live run was still open when it was packaged.
