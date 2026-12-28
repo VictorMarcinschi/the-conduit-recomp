@@ -834,3 +834,20 @@ the same pixel hash as before; Vulkan validation clean over the scene with a 100
 counts (`kept: ... copy textures`).
 Live run viscopies (4K / 60 fullscreen, 12.7 minutes from that save through chapter 04, one death and reload): no 5 s window below 57 fps,
 median 59.9, copies at most 570 MB with 2,258 released, 0 audio underruns. Verdict: "Looked good".
+
+## Broken textures and lighting after half an hour: the texture table was full (2026-12-28)
+
+Player report (v0.2.x, Radeon RX 6600, 1080p, USA disc): "glitches like broken lighting and textures after I died a couple of
+times". The player's log has `out of texture descriptors (4096)` at 2,058 s. Textures were kept per guest address, size,
+format and palette and never released. Levels and checkpoint reloads put them at other addresses, so the
+count only grew: 779 textures after 3.5 minutes, 2,285 after 15, 4,030 at the end. From then on every new texture was drawn as none.
+
+Now the least recently used textures are released (`evict_textures`, renderer.cpp) while more than 2,048 descriptors are in use
+(`WRC_TEX_BUDGET`, 0 = never), at most 16 per frame, none used in the last 8 frames (6,000 with reflections on: the kept level
+geometry names their descriptors). One needed again is decoded from guest memory again. A full table also releases some at once.
+`WRC_TEX_TABLE=<n>` (tests) makes the table smaller. The log's `kept:` part counts the released ones.
+
+Checked headless in 03_01 (60 fps, frames in flight) with a table of 200: never releasing gives the player's error and white
+blocks for the HUD; with a budget of 140 the picture is right, 132 released, 59.8-60 fps, Vulkan validation clean. Two captures
+replay with the same pixel hash (nothing is released in them). Not checked: a run past 2,048 descriptors with the real table, the
+player's own spot, and releasing with reflections on.

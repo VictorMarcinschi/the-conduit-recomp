@@ -96,6 +96,7 @@ struct Texture {
   uint32_t w = 0, h = 0, levels = 1;
   uint64_t hash = 0;
   uint64_t checked = ~0ull;  // frame the content was last verified
+  uint64_t used = 0;         // Vk::xfb_copies when a draw last looked it up (evict_textures)
   // materials (gpu/materials.h): content key (hash, with the palette's for paletted formats),
   // level 0's measurements, and (survey only) its texels
   uint64_t mat_key = 0;
@@ -329,7 +330,10 @@ struct Vk {
   std::unordered_map<uint64_t, VkSampler> samplers;
   std::unordered_map<uint64_t, Texture> textures;
   uint32_t next_desc = 0;
-  std::vector<uint32_t> free_desc;  // indices of evicted copies' descriptors, used again first
+  std::vector<uint32_t> free_desc;  // indices of released textures' and copies' descriptors, used again first
+  uint32_t desc_limit = kMaxTextures;  // WRC_TEX_TABLE (tests): run out earlier
+  uint32_t tex_budget = 2048;          // WRC_TEX_BUDGET: descriptors in use above which textures are released (0: never)
+  uint64_t textures_evicted = 0;
   bool recording = false, rendering = false;
   bool xf_dirty = true;
   uint32_t xf_base = 0, bp_base = 0;
@@ -427,14 +431,17 @@ Image make_image(uint32_t w, uint32_t h, uint32_t levels, VkFormat fmt, VkImageU
   return im;
 }
 
+uint32_t evict_textures(uint32_t most);
+
 // A free index of the bindless texture table; kMaxTextures: none left.
 uint32_t alloc_desc() {
+  if (v.free_desc.empty() && v.next_desc >= v.desc_limit) evict_textures(64);
   if (!v.free_desc.empty()) {
     const uint32_t i = v.free_desc.back();
     v.free_desc.pop_back();
     return i;
   }
-  return v.next_desc < kMaxTextures ? v.next_desc++ : kMaxTextures;
+  return v.next_desc < v.desc_limit ? v.next_desc++ : kMaxTextures;
 }
 
 void destroy_image(Image& im) {
@@ -442,6 +449,37 @@ void destroy_image(Image& im) {
   if (im.img) vkDestroyImage(v.dev, im.img, nullptr);
   if (im.mem) vkFreeMemory(v.dev, im.mem, nullptr);
   im = {};
+}
+
+// Textures are kept per guest address, size, format and palette. Every level part, and every reload of a
+// checkpoint, puts its textures at other addresses, so the table only grew: after 34 minutes of play
+// all 4096 descriptors were taken and every new texture was drawn as none (broken lighting and
+// textures until the game was restarted). Above the budget the least recently used go, at most
+// `most` per call, none that a draw used in the last frames (at most one frame is in flight).
+// One that is needed again is decoded from guest memory again.
+uint32_t evict_textures(uint32_t most) {
+  if (!v.tex_budget) return 0;
+  // Reflections: the kept level geometry (rt.cpp) names descriptors of draws up to 3,600 frames
+  // old and looks for older ones every 1,800.
+  const uint64_t keep = v.rt_mat ? 6000 : 8;
+  std::vector<std::pair<uint64_t, uint64_t>> old;  // last use, key
+  for (auto& kv : v.textures)
+    if (kv.second.used + keep <= v.xfb_copies) old.push_back({kv.second.used, kv.first});
+  if (old.size() > most) {
+    std::nth_element(old.begin(), old.begin() + most, old.end());
+    old.resize(most);
+  }
+  for (auto& o : old) {
+    auto it = v.textures.find(o.second);
+    Texture& t = it->second;
+    for (auto& d : t.desc) v.free_desc.push_back(d.second);
+    for (Texture*& m : v.map_tex)
+      if (m == &t) m = nullptr;
+    destroy_image(t.im);
+    v.textures.erase(it);
+    ++v.textures_evicted;
+  }
+  return uint32_t(old.size());
 }
 
 void barrier(VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src,
@@ -779,6 +817,7 @@ uint32_t texture_for_map(uint32_t m) {
     if (CopyTex* ct = copy_for_texture(addr, w, h, fmt, levels, pal, bytes)) return copy_texture_desc(*ct, fmt, mode0, mode1, addr);
   const uint8_t* src = gx::hooks().mem(addr);
   Texture& t = v.textures[key];
+  t.used = v.xfb_copies;
   if (!t.im.img) {
     t.w = w;
     t.h = h;
@@ -814,7 +853,7 @@ uint32_t texture_for_map(uint32_t m) {
   if (d != t.desc.end()) return d->second;
   const uint32_t idx = alloc_desc();
   if (idx >= kMaxTextures) {
-    log_once(0x7E200000ull, LogLevel::Error, "renderer: out of texture descriptors (%u)", kMaxTextures);
+    log_once(0x7E200000ull, LogLevel::Error, "renderer: out of texture descriptors (%u)", v.desc_limit);
     return 0xFFFF;
   }
   VkDescriptorImageInfo ii{sampler(mode0, mode1), t.im.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -2013,7 +2052,7 @@ uint32_t copy_texture_desc(CopyTex& ct, uint32_t tfmt, uint32_t mode0, uint32_t 
   if (it != d.desc.end()) return it->second | scale_bits;
   const uint32_t idx = alloc_desc();
   if (idx >= kMaxTextures) {
-    log_once(0x7E200000ull, LogLevel::Error, "renderer: out of texture descriptors (%u)", kMaxTextures);
+    log_once(0x7E200000ull, LogLevel::Error, "renderer: out of texture descriptors (%u)", v.desc_limit);
     return 0xFFFF;
   }
   VkDescriptorImageInfo ii{sampler(mode0, mode1), d.im.view, VK_IMAGE_LAYOUT_GENERAL};
@@ -2780,6 +2819,7 @@ void on_efb_copy(uint32_t c) {
     return;
   }
   ++v.xfb_copies;
+  if (v.next_desc - v.free_desc.size() > v.tex_budget) evict_textures(16);
   // Vk::defer: no wait here. (A frame with a full-resolution screenshot or the brightness hook
   // takes the waiting path: both read the picture on this thread.)
   const bool handed = v.defer && !hires_shot && !v.bright_hook && frame_handover(off, w, h, dest, stride, g.bp[0x4E] & 0x1FF);
@@ -2847,9 +2887,9 @@ void on_efb_copy(uint32_t c) {
     }
     uint64_t copy_bytes = 0;
     for (auto& kv : v.copytex) copy_bytes += copy_tex_bytes(kv.second);
-    k += std::snprintf(buf + k, sizeof buf - k, " | kept: %zu copy textures (%.0f MB, %llu released), %zu textures, %zu descriptors",
+    k += std::snprintf(buf + k, sizeof buf - k, " | kept: %zu copy textures (%.0f MB, %llu released), %zu textures (%llu released), %zu descriptors",
                        v.copytex.size(), copy_bytes / 1048576.0, (unsigned long long)v.copies_evicted, v.textures.size(),
-                       v.next_desc - v.free_desc.size());
+                       (unsigned long long)v.textures_evicted, v.next_desc - v.free_desc.size());
     if (g_spec.mode != SpecPipes::kOff) {
       k += std::snprintf(buf + k, sizeof buf - k, " | specialised shaders: %u materials, %u pipelines, %llu of %llu draws still on the uber shader",
                          uint32_t(g_spec.ids.size()), g_spec.made.load(), (unsigned long long)g_spec.uber, (unsigned long long)g_spec.draws);
@@ -3144,6 +3184,10 @@ bool renderer_init(std::string* err) {
     vkGetPhysicalDeviceProperties(v.phys, &pp);
     v.ts_period_ns = pp.limits.timestampPeriod;
   }
+
+  if (const char* e = std::getenv("WRC_TEX_BUDGET"); e && *e) v.tex_budget = uint32_t(std::strtoul(e, nullptr, 10));
+  if (const char* e = std::getenv("WRC_TEX_TABLE"); e && *e)
+    v.desc_limit = std::clamp<uint32_t>(uint32_t(std::strtoul(e, nullptr, 10)), 1, kMaxTextures);
 
   // descriptors: XF ring, BP ring, bindless textures
   VkDescriptorSetLayoutBinding b[3]{};

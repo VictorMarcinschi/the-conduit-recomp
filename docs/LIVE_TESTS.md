@@ -312,3 +312,9 @@ Best with other GPU-heavy programs closed.
   37-45 fps, zoom alone 58.7; the firing drop is 3.5-5.7 token waits per frame the game does
   not wait for (docs/PERFORMANCE.md). Open: F11 / Alt+Enter toggling,
   resizing, Alt-Tab, and a verdict on the picture.
+
+## Textures released when unused (2026-12-28)
+
+- A long session (over 30 minutes, several levels, some deaths and reloads) with the default settings. Check: no white, black or
+  wrongly lit surfaces, no hitch when walking back into an earlier area. The log's `kept:` part should stay near 2,048 descriptors
+  or below and count released textures; `out of texture descriptors` must not appear.

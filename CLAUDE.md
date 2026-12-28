@@ -379,3 +379,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   `vAddButton` in the title menu's Flash movie, its answers caught at the ExternalInterface callback; the launcher closes too. Checked
   headless; live run from the launcher: game and launcher closed together. "It looked good".
 - 2026-12-26: **Release v0.2.1**: Quit to Desktop in the main menu.
+- 2026-12-28: **Broken textures / lighting after ~30 minutes fixed** (player report; docs/PERFORMANCE.md last section): textures were never released and the table of
+  4,096 descriptors ran out, faster with checkpoint reloads. Least recently used ones are now released above 2,048 (`WRC_TEX_BUDGET`). Checked headless with a
+  small table (`WRC_TEX_TABLE`); a long live run is pending (docs/LIVE_TESTS.md). Not released yet.
