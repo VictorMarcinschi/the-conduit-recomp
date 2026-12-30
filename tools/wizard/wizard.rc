@@ -37,10 +37,11 @@ BEGIN
     LTEXT           "", IDC_GAME_INTRO, 0, 0, 340, 28
     CONTROL         "The game files already in this folder", IDC_SRC_EXTRACTED, "Button", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 0, 32, 340, 10
     LTEXT           "", IDC_SRC_EXTRACTED_P, 12, 43, 328, 10
-    CONTROL         "&Copy my extracted game files into this folder (2.5 GB), from:", IDC_SRC_COPY, "Button", BS_AUTORADIOBUTTON, 0, 58, 340, 10
+    CONTROL         "&Copy the game into this folder (2.5 GB), from a disc image, an archive or an extracted folder:", IDC_SRC_COPY, "Button", BS_AUTORADIOBUTTON, 0, 58, 340, 10
     CONTROL         "&Use my extracted game files where they are (that folder must then stay), in:", IDC_SRC_INPLACE, "Button", BS_AUTORADIOBUTTON, 0, 70, 340, 10
-    EDITTEXT        IDC_FOLDER, 12, 84, 264, 13, ES_AUTOHSCROLL | WS_GROUP
-    PUSHBUTTON      "Browse...", IDC_FOLDER_BROWSE, 282, 83, 58, 14
+    EDITTEXT        IDC_FOLDER, 12, 84, 204, 13, ES_AUTOHSCROLL | WS_GROUP
+    PUSHBUTTON      "&File...", IDC_FILE_BROWSE, 220, 83, 58, 14
+    PUSHBUTTON      "F&older...", IDC_FOLDER_BROWSE, 282, 83, 58, 14
     LTEXT           "", IDC_GAME_STATUS, 0, 104, 340, 42
     LTEXT           "", IDC_GAME_HOWTO, 0, 150, 340, 66
 END

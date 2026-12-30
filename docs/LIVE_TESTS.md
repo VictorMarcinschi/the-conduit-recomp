@@ -42,6 +42,11 @@ what to test, where, which switch, what result means what, status.
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines
   show what was loaded. `WRC_PRELOAD=0` turns it off.
 
+- **Disc images and archives** (2026-12-30, docs/PACKAGING.md "Disc images and archives"). In `TheConduit.exe` of a
+  fresh folder: Set Up, "Select disc image or archive", an ISO / WBFS / 7z; without Dolphin in a usual place it should
+  ask for DolphinTool.exe and go on once it is chosen. The same in RecompLauncher (new `dolphintool` add-on). Automated:
+  every path through setup.ps1 and `--prepare`; the file dialogs and RecompLauncher were not clicked through.
+
 - **RecompLauncher by hand** (2026-12-23, docs/PACKAGING.md "RecompLauncher"). In RecompLauncher, add the
   game from the release zip (or `recomplauncher.json` of a local build), choose the extracted DATA partition,
   press Set Up: the progress bar should move through the six steps and end ready to play; press Set Up again:

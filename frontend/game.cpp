@@ -117,14 +117,20 @@ std::string exit_reason(const Launch& l, DWORD code) {
   return (last.empty() ? std::string("exit code ") + c : last) + ". Details: " + l.log;
 }
 
-bool pick_folder(HWND owner, const char* title, std::string* out) {
+namespace {
+bool pick(HWND owner, const char* title, const char* kind, const char* patterns, std::string* out) {
   bool ok = false;
   const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   IFileOpenDialog* d = nullptr;
   if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
     DWORD o = 0;
     d->GetOptions(&o);
-    d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    d->SetOptions(o | FOS_FORCEFILESYSTEM | (patterns ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS));
+    if (patterns) {
+      const std::wstring k = wide(kind), p = wide(patterns);
+      const COMDLG_FILTERSPEC f[] = {{k.c_str(), p.c_str()}, {L"All files", L"*.*"}};
+      d->SetFileTypes(2, f);
+    }
     d->SetTitle(wide(title).c_str());
     IShellItem* it = nullptr;
     if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&it))) {
@@ -140,5 +146,11 @@ bool pick_folder(HWND owner, const char* title, std::string* out) {
   }
   if (SUCCEEDED(co)) CoUninitialize();
   return ok;
+}
+}  // namespace
+
+bool pick_folder(HWND owner, const char* title, std::string* out) { return pick(owner, title, nullptr, nullptr, out); }
+bool pick_file(HWND owner, const char* title, const char* kind, const char* patterns, std::string* out) {
+  return pick(owner, title, kind, patterns, out);
 }
 }  // namespace fe

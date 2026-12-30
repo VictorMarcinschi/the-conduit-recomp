@@ -13,9 +13,9 @@
 //   setup.exe --uninstall           the uninstall wizard (tools\installer\uninstall.ps1 as its engine; it first
 //                                   copies itself to %TEMP% and runs from there); --uninstall --preview <dir>
 //
-// What it does not have: no disc key, no ISO / drive extraction and no decrypt page (the
-// user extracts the Wii disc's DATA partition with Dolphin / DolphinTool; this project never decrypts); the game
-// files page offers the files already in gamedata\extracted, a folder copied in, or a folder read in place; the
+// What it does not have: no disc key and no decrypt page (a disc image is extracted by the user's own
+// DolphinTool; this project never decrypts); the game files page offers the files already in gamedata\extracted, a
+// disc image / archive / folder brought in, or a folder read in place; the
 // prerequisites check Vulkan (a 1.3 device, ray queries) and the Vulkan SDK instead of Direct3D 12, plus Python;
 // the options page offers the PC additions (all ticked = the game's own PC defaults, launcher/main.cpp
 // apply_pc_defaults); 6 engine steps; the uninstall keeps saves and game files unless the user unticks them.
@@ -104,7 +104,7 @@ static const wchar_t* kStepDesc[8] = {
     L"",
     L"Windows, the processor, memory, disk space and the graphics card. A few seconds.",
     L"Checks Visual Studio and the Vulkan SDK, then builds the recompiler. A few minutes the first time.",
-    L"Copies your extracted game files if you chose that, then checks every one of them (size and SHA-1) against "
+    L"Extracts or copies your game files if you chose that, then checks every one of them (size and SHA-1) against "
     L"your disc's version. About a minute.",
     L"Translates the game's Wii code (main.dol, PowerPC) into C++. Seconds.",
     L"Compiles the game. This is the long one: " T_TIME_BUILD L", depending on the processor. The PC stays usable, "
@@ -963,11 +963,11 @@ static INT_PTR CALLBACK welcome_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                      L"This wizard builds " T_NAME L" for Windows on this PC from your own copy of the game: the "
                      L"Wii disc, European (PAL) version " T_ID L" or USA version RCJE8P.\n\n"
                      L"This package contains no part of the game - no game files, no keys and nothing made from them. "
-                     L"It never decrypts anything: you extract the game's DATA partition yourself, with Dolphin or "
+                     L"It never decrypts anything: a disc image is extracted by your own copy of Dolphin or "
                      L"DolphinTool. Everything else is made here, and nothing is downloaded or uploaded.\n\n"
                      L"What happens:\n"
                      L"    \u2022  the wizard checks this PC and the programs the build needs;\n"
-                     L"    \u2022  you choose your extracted game files; the setup checks every file;\n"
+                     L"    \u2022  you choose your disc image, archive or extracted game files; the setup checks every file;\n"
                      L"    \u2022  the setup recompiles the game's Wii code to C++ and builds the game;\n"
                      L"    \u2022  you get shortcuts with the emblem from your disc's banner.\n\n"
                      L"How long: " T_TIME_TOTAL L" in all; building the game takes " T_TIME_BUILD L". The PC stays "
@@ -1194,6 +1194,7 @@ static Src game_src(HWND h) {
 static void game_enable(HWND h) {
     Src s = game_src(h);
     for (int id : {IDC_FOLDER, IDC_FOLDER_BROWSE}) EnableWindow(GetDlgItem(h, id), s != Src::Extracted);
+    EnableWindow(GetDlgItem(h, IDC_FILE_BROWSE), s == Src::Copy);
 }
 static void game_read(HWND h) {
     auto& c = g.ch;
@@ -1255,6 +1256,14 @@ static wstring check_game(const wstring& dir, wstring& root) {
 }
 // the game ID of a checked folder (sys\boot.bin)
 static wstring disc_id(const wstring& root) { return widen(read_file(join(root, L"sys\\boot.bin"), 6)); }
+// a disc image or an archive by its name (the engine, tools\installer\gamefiles.ps1, has the same lists)
+static bool is_image_or_archive(const wstring& p) {
+    size_t dot = p.find_last_of(L".\\/");
+    if (dot == wstring::npos || p[dot] != L'.') return false;
+    for (const wchar_t* e : {L".iso", L".wbfs", L".rvz", L".wia", L".gcz", L".ciso", L".zip", L".7z", L".rar"})
+        if (_wcsicmp(p.c_str() + dot, e) == 0) return true;
+    return false;
+}
 // returns an error ("" = fine); info gets a description of what was found
 static wstring game_validate(wstring& info) {
     auto& c = g.ch;
@@ -1269,7 +1278,17 @@ static wstring game_validate(wstring& info) {
                L"other files too.";
         return {};
     }
-    if (c.folder.empty()) return L"Choose the folder of your extracted game files (it holds sys and files).";
+    if (c.folder.empty())
+        return c.src == Src::Copy ? L"Choose your disc image, an archive, or the folder of your extracted game files (it holds sys and files)."
+                                  : L"Choose the folder of your extracted game files (it holds sys and files).";
+    if (exists(c.folder) && !is_dir(c.folder)) {
+        if (!is_image_or_archive(c.folder))
+            return L"This is not a disc image (.iso .wbfs .rvz .wia .gcz .ciso) or an archive (.zip .7z .rar): " + c.folder;
+        if (c.src == Src::InPlace) return L"A disc image or an archive cannot be used where it is: choose Copy above.";
+        info = L"\u2714  " + c.folder + L": the setup extracts the game to " + join(extracted_dir(), L"DATA") +
+               L" (2.5 GB) and checks every file. A disc image needs Dolphin on this PC (its DolphinTool.exe).";
+        return {};
+    }
     if (!is_dir(c.folder)) return L"The folder was not found: " + c.folder;
     err = check_game(c.folder, root);
     if (!err.empty()) return err;
@@ -1293,10 +1312,10 @@ static INT_PTR CALLBACK game_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
         case WM_INITDIALOG: {
             set_text(h, IDC_GAME_INTRO,
-                     L"Your copy of the game: the DATA partition of your own " T_NAME L" disc (Wii, PAL " T_ID
-                     L" or USA RCJE8P), extracted. Every file is checked; other versions do not work.");
+                     L"Your copy of the game: your own " T_NAME L" disc (Wii, PAL " T_ID
+                     L" or USA RCJE8P), as a disc image, extracted, or in an archive. Every file is checked; other versions do not work.");
             set_text(h, IDC_GAME_HOWTO,
-                     L"How to extract (once; this package never decrypts):\n"
+                     L"This package never decrypts: a disc image is extracted by your own Dolphin. To extract it yourself:\n"
                      L"    Dolphin: right-click the game > Properties > Filesystem, right-click \"Data Partition\" > "
                      L"Extract Entire Partition.\n"
                      L"    DolphinTool:  DolphinTool.exe extract -g -i \"<your .iso>\" -o <folder>\n"
@@ -1330,6 +1349,12 @@ static INT_PTR CALLBACK game_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     game_enable(h);
                     game_status(h, false);
                     return TRUE;
+                case IDC_FILE_BROWSE: {
+                    wstring p = pick(h, false, L"Your disc image of the game, or an archive with it", L"Disc images and archives",
+                                     L"*.iso;*.wbfs;*.rvz;*.wia;*.gcz;*.ciso;*.zip;*.7z;*.rar", trim(get_text(h, IDC_FOLDER)));
+                    if (!p.empty()) set_text(h, IDC_FOLDER, p);
+                    return TRUE;
+                }
                 case IDC_FOLDER_BROWSE: {
                     wstring p = pick(h, true, L"The folder of your extracted game files (it holds sys and files)", nullptr,
                                      nullptr, trim(get_text(h, IDC_FOLDER)));
@@ -1492,7 +1517,7 @@ static wstring summary_text() {
     if (from.empty()) from = c.folder;
     switch (c.src) {
         case Src::Extracted: game = L"the game files in " + game_dir(); break;
-        case Src::Copy: game = L"copied from " + from + L"\r\n\tto " + join(extracted_dir(), L"DATA"); break;
+        case Src::Copy: game = (is_dir(from) ? L"copied from " : L"extracted from ") + from + L"\r\n\tto " + join(extracted_dir(), L"DATA"); break;
         case Src::InPlace: game = L"read where they are: " + from; break;
     }
     s += L"Game files:\t" + game + L"\r\n";

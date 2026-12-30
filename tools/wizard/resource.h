@@ -27,6 +27,7 @@
 #define IDC_SRC_INPLACE      1024
 #define IDC_FOLDER           1035
 #define IDC_FOLDER_BROWSE    1036
+#define IDC_FILE_BROWSE      1199
 #define IDC_GAME_STATUS      1037
 #define IDC_GAME_HOWTO       1038
 

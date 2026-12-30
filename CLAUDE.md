@@ -10,7 +10,8 @@ written from this project in Phase 10.
 1. **Nothing from the disc is committed or bundled.** Extracted files, main.dol, RELs, generated
    C++ (`generated*/`), decompiler projects, captures and logs stay git-ignored. The build needs
    your own extracted copy in `gamedata/extracted/`.
-2. **No keys.** The project never decrypts. The user extracts the game partition (README).
+2. **No keys.** The project never decrypts. The user extracts the game partition (README); for a disc image the setup
+   runs the user's own DolphinTool.exe.
 3. **Patches / names are addresses + hashes only.** Every patch checks the bytes it expects first.
 4. **Never publish anything online.**
 5. **Native code only.** All guest PowerPC (main.dol + every REL) and the DSP microcode behaviour
@@ -383,3 +384,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   4,096 descriptors ran out, faster with checkpoint reloads. Least recently used ones are now released above 2,048 (`WRC_TEX_BUDGET`). Checked headless with a
   small table (`WRC_TEX_TABLE`); a long live run is pending (docs/LIVE_TESTS.md).
 - 2026-12-28: **Release v0.2.2**: the texture table fix. The long live run was still open when it was published.
+- 2026-12-30: **Setup takes disc images and archives** (docs/PACKAGING.md "Disc images and archives"): ISO (also CleanRip's parts), WBFS, RVZ and others through the
+  user's own DolphinTool.exe, ZIP / 7z / RAR with an image or the extracted folder; launcher, RecompLauncher inputs, wizard. Checked with real PAL and USA dumps
+  (`E:\games\Dumps\Wii`). Files are hashed before they replace any: DolphinTool returns 0 for a truncated image. By hand in the launcher / RecompLauncher pending.

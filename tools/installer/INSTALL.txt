@@ -14,7 +14,14 @@ WHAT YOU NEED
    The USA version RCJE8P works too (same program, other region settings).
    Expected image (European): 4,699,979,776 bytes, SHA-1 4243b17e94438fb45eb3a940ee5b5b444cc96c8d.
 
-2. The game's DATA partition, extracted from that image (once, with Dolphin; this package never decrypts):
+2. That copy in one of these forms:
+     - a disc image: .iso (also in CleanRip's pieces, .part0.iso and so on: choose any of them), .wbfs, .rvz, .wia,
+       .gcz or .ciso. You also need Dolphin for Windows (https://dolphin-emu.org/download/): this package never
+       decrypts, so the setup lets Dolphin's own DolphinTool.exe extract the game. If it does not find Dolphin, it
+       asks for DolphinTool.exe.
+     - the extracted DATA partition, the folder that holds sys\ and files\ (Dolphin is then not needed),
+     - a .zip, .7z or .rar with either (without a password). 7-Zip is used if it is installed, else Windows' own tar.
+   To extract the DATA partition yourself:
      Dolphin:      add the folder with the image to the game list, right-click The Conduit > Properties >
                    Filesystem, right-click "Data Partition" > Extract Entire Partition..., and choose a folder.
      DolphinTool:  DolphinTool.exe extract -g -i "<your image>.iso" -o "<a folder>"
@@ -23,7 +30,8 @@ WHAT YOU NEED
 3. A Windows 10 or 11 PC (64-bit) with:
      - a processor with AVX2 and FMA (Intel Haswell / AMD Ryzen or newer),
      - a Vulkan 1.3 graphics card with a current driver (ray-traced extras need ray queries: RTX / RX 6000 or newer),
-     - about 5 GB of free disk space (game files 2.5 GB, the build 1.5 GB).
+     - about 5 GB of free disk space (game files 2.5 GB, the build 1.5 GB); up to 5 GB more for a moment when an
+       archive holds a disc image.
 
 4. Build tools (the setup checks them and says what is missing):
      - Visual Studio 2022 or newer (Community is free) with the workload "Desktop development with C++" and,
@@ -38,15 +46,15 @@ INSTALLING
 1. Unpack this package into a folder of its own, for example D:\Games\The Conduit (a short path without
    special characters is best; no administrator rights are needed).
 
-2. With RecompLauncher: add the game, choose your extracted folder when it asks, and press Set Up. It runs
-   TheConduit.exe --prepare, which checks this PC and the build tools, copies your game files into
+2. With RecompLauncher: add the game, choose your disc image, archive or extracted folder when it asks, and press Set Up. It
+   runs TheConduit.exe --prepare, which checks this PC and the build tools, puts your game files into
    gamedata\extracted, checks every file (size and SHA-1), recompiles the game's code and builds the game
    (5 to 15 minutes in all; the PC stays usable). Its settings page has the PC additions.
 
-   With TheConduit.exe alone: start it, choose Set Up and select your extracted folder. It does the same.
+   With TheConduit.exe alone: start it, choose Set Up and select your copy. It does the same.
 
-   In a console: setup.cmd -GameFolder "<your extracted folder>" does the same in a console
-   (add -InPlace to read the files where they are). If anything stops it, it says what to do; run it again
+   In a console: setup.cmd -Game "<your disc image, archive or extracted folder>" does the same in a console
+   (-DolphinTool "<path>" if Dolphin is not found; -InPlace reads an extracted folder where it is). If anything stops it, it says what to do; run it again
    and it continues where it stopped.
 
    The PC additions are on by default: 60 fps, resolution fit to your display, fullscreen;
@@ -111,6 +119,8 @@ TROUBLESHOOTING
 ---------------
 
 - "the Vulkan SDK was not found": install it (see WHAT YOU NEED), then set up again (Set Up / setup.cmd).
-- "... do not match the disc": extract the DATA partition again; only an unmodified disc works.
+- "... do not match the disc": the copy is damaged, incomplete or modified; dump or extract it again. Only an
+  unmodified disc works. Game files that were already set up are kept.
+- "reading a disc image needs DolphinTool.exe": see WHAT YOU NEED, 2.
 - The build runs out of memory: close other programs, or setup.cmd -Jobs 2.
 - The setup log is in gamedata\setup_<date>.log; the game's own log (with RecompLauncher) in recompdata\logs.

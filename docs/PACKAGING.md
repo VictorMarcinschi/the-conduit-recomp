@@ -1,6 +1,6 @@
 # Packaging, installation wizard and uninstaller (The Conduit, RCJP8P)
 
-From the user's own extracted disc to a playing game on a Windows PC, with nothing from the disc in the package
+From the user's own disc image or extracted disc to a playing game on a Windows PC, with nothing from the disc in the package
 (2026-11-12). The design follows an earlier wizard / engine / package script
 and its install record, Settings > Apps entry and uninstall wizard, adapted to this project.
 
@@ -13,6 +13,7 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 | `setup.exe` (`-WithWizard` only) | the installation and uninstall wizard (`tools/wizard`; not in releases, not in git) |
 | `setup.cmd` | the console alternative: starts `tools\installer\setup.ps1` (arguments passed on) |
 | `tools/installer/setup.ps1` | the setup's 6 steps, each idempotent; with `-Wizard` the wizard's non-interactive engine, with `-Launcher` RecompLauncher's setup step |
+| `tools/installer/gamefiles.ps1` | step 3's part for disc images and archives, dot-sourced by setup.ps1 (section "Disc images and archives") |
 | `tools/installer/uninstall.ps1` | the uninstall engine (install record and link-safe walker) |
 | `tools/installer/make_package.ps1` | `package\The Conduit\` + `package\TheConduitRecomp-<version>-Windows-x64.zip` from `git archive HEAD`, refusal list, `TheConduit.exe` |
 | `tools/installer/INSTALL.txt` | the user's guide; moved to the package's top by make_package |
@@ -37,6 +38,7 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
    `gamedata\extracted`. Then every file's size and SHA-1 against `extract_sha1.txt` (main.dol's SHA-1
    `3f6d1553...` among them; ~2.4 GB, progress in bytes). A stamp (`gamedata\setup_verified.txt`: folder, count,
    bytes, newest write time) skips the hashing on a rerun when nothing changed.
+   `-GameFolder` (or `-Game`) also takes a disc image or an archive: next section.
 4. **Recompile:** `wrc_recomp generate <main.dol> analysis.txt hle.txt generated`; skipped when
    `generated\wrc_setup_stamp.txt` holds the same SHA-256 of main.dol, the two config files and the recompiler.
 5. **Build:** `tools\build.ps1 -Config Release -Jobs n -Target conduit` (Ninja's `[n/N]` become the progress bar;
@@ -47,6 +49,28 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 Every stop prints "SETUP STOPPED: <what> / <what to do>" and that a rerun skips finished steps. Every run is
 logged to `gamedata\setup_<date>.log` (transcript); the wizard also writes `gamedata\setup_wizard_<date>.log`
 (the complete output). `-NonInteractive` turns every question into a stop.
+
+### Disc images and archives (`gamefiles.ps1`, 2026-12-30)
+
+- **The project still never decrypts and holds no keys.** For `.iso .wbfs .rvz .wia .gcz .ciso` the setup runs the
+  player's own `DolphinTool.exe` (`extract -q -g`). Looked for: `-DolphinTool` (the file, `Dolphin.exe` or a folder),
+  the place it was last time (`gamedata\dolphintool.txt`), PATH, `Dolphin*` in this folder / Program Files /
+  `%LOCALAPPDATA%\Programs`, Dolphin's shortcuts. Never next to the image or in Downloads: a program that came with
+  a download is not run unasked. Not found: `wrong-input dolphintool ...` (RecompLauncher's optional input of that
+  name; "Select DolphinTool.exe" in our launcher).
+- `.zip .7z .rar` with an image or an extracted folder (any depth) are unpacked with 7-Zip, or Windows' `tar.exe`
+  (older Windows 10 versions may read only ZIP). Password: a clear stop. No archives inside archives.
+- Any part of a split copy stands for all of it (`.part2.iso` -> `.part0.iso`, `.wbf1` -> `.wbfs`, `.part2.rar` ->
+  `.part1.rar`); a folder that holds an image works like the image.
+- The game ID is read from the image's unencrypted header first, so another game is refused before extracting.
+- Everything goes into `gamedata\import_tmp` (emptied before and after), is checked there (all 357 hashes) and only
+  then moved to `gamedata\extracted`: **DolphinTool returns 0 for a truncated image**, and a bad copy must not replace good files.
+- `gamedata\import_source.txt` (path, size, time) skips the extraction on a rerun with the same file.
+
+Checked 2026-12-30 with real dumps: PAL ISO in CleanRip's five parts and in one piece, USA WBFS, the same as RVZ and in a 7z,
+the PAL folder as ZIP / 7z with 7-Zip and with tar.exe; refused: Conduit 2, truncated ISO and ZIP, passwords, no game
+inside, wrong tool; USA <-> PAL switches; the wizard with `--game-folder <file>`. **Not** checked: RAR, WIA, GCZ, CISO,
+split WBFS, RecompLauncher itself with the new inputs.
 
 **Shortcut icon from the disc (step 6):** `files\opening.bnr` of the user's own disc is an IMET header + U8 archive;
 its `meta\icon.bin` is IMD5 + LZ77 (type 0x10) data holding another U8 archive with `arc\timg\ASE_icon.tpl`, the
@@ -75,7 +99,7 @@ Visual Studio is itself one of the prerequisites on the user's PC. It finds its 
 |---|---|
 | Welcome | what happens, how long, nothing from the disc in the package, the package version |
 | Prerequisites | live checks: Windows 10/11 64-bit, AVX2 + FMA, memory, free disk space, a **Vulkan 1.3 device** (vulkan-1.dll loaded dynamically, no SDK headers: `vkCreateInstance`, `vkEnumeratePhysicalDevices`, apiVersion; CPU devices skipped), **ray queries** (`VK_KHR_ray_query` + `VK_KHR_acceleration_structure`; information only), Visual Studio + C++ workload, clang-cl, CMake + Ninja, the Windows SDK, the **Vulkan SDK** (required), **Python 3.12+** (PEP 514 registry; information only: the setup verifies the files itself, only `tools\disc\verify_extract.py` and the tests use Python), PowerShell 5.1. **Re-check**, **Add the Visual Studio parts...** (VS Installer `modify --add ...NativeDesktop --includeRecommended --add ...VC.Llvm.Clang --add ...VC.CMake.Project` after a confirmation), **Get the Vulkan SDK...** (LunarG's page after a confirmation). Next is blocked while a required item fails |
-| Game files | the files already in `gamedata\extracted`, a folder **copied** in, or a folder **used in place**; validated as you type: `sys\main.dol` found, the game ID in `sys\boot.bin`, main.dol's size and **SHA-1** (BCrypt, memoised per file and time). How to extract with Dolphin / DolphinTool is on the page |
+| Game files | the files already in `gamedata\extracted`, a disc image, archive or folder **brought in** ("File..." / "Folder..."), or a folder **used in place**; validated as you type: `sys\main.dol` found, the game ID in `sys\boot.bin`, main.dol's size and **SHA-1** (BCrypt, memoised per file and time). How to extract with Dolphin / DolphinTool is on the page |
 | Options | user folder, parallel compiles, the **PC additions** (60 fps, resolution: fit my display / 720p / 1080p / 1440p / 4K class / the Wii's own, fullscreen, RT AO, bounce light, shadows; 60 fps and fullscreen ticked, RT unticked = the game's defaults; the RT boxes are disabled without ray queries) |
 | Summary | every choice, the steps with their times, the disk space; Next reads **Install** |
 | Progress | step list (✔ / ▶ / ✖ / ○), the current step, a bar (bytes in step 3, Ninja's `[n/N]` in steps 2 / 5), elapsed / time left, the taskbar button's progress, the terminal view (markers hidden). Only Cancel |
@@ -97,7 +121,8 @@ below-normal priority, one inherited pipe): Cancel ends exactly the engine and w
 | `##RESULT removed\|kept\|readme\|rootgone <value>` | the uninstall engine's result |
 | `##DONE` | finished (exit 0) |
 
-There is no `##NEED` here (a mid-run decrypt page): this project never decrypts.
+There is no `##NEED` here (a mid-run decrypt page): this project never decrypts. The wizard has no field for
+DolphinTool: when it is not found, the stop says to put Dolphin's folder into this one and press Retry.
 
 ### Install record and Settings > Apps
 
@@ -160,9 +185,10 @@ its top. Releases carry no installer (RecompLauncher takes portable zips only), 
 (its docs/ADD-SUPPORT.md). `recomplauncher.json` (top of the repo and of the zip; checked against
 https://recomplauncher.com/schema/recomplauncher.json) says:
 
-- **Input** `game`: a folder, the extracted DATA partition (`check.file` `sys/main.dol`). Disc images (ISO, RVZ,
-  WBFS) are not taken: reading them needs the disc keys and the project never decrypts.
-- **Setup step** `TheConduit.exe --prepare --game=<folder>`: runs `setup.ps1 -Launcher` without a window.
+- **Inputs** `game`: a disc image, an archive or the extracted folder; no `check`, since that covers all formats of an
+  input and an archive's ID cannot be read (the setup refuses wrong copies itself). `dolphintool` (role `other`, optional):
+  DolphinTool.exe, for when the setup does not find Dolphin.
+- **Setup step** `TheConduit.exe --prepare --game=<path> [--dolphintool=<exe>]`: runs `setup.ps1 -Launcher` without a window.
   `keeps_copy`: the files are copied into `gamedata\extracted` (`folders.game`), so after a new release the step
   runs without `--game` and rebuilds from that copy. `done`: `build\release\conduit.exe` and
   `build\release\wrc_release_stamp.txt`.
@@ -175,7 +201,7 @@ https://recomplauncher.com/schema/recomplauncher.json) says:
 
 `setup.ps1 -Launcher` is the wizard's engine with the launcher's protocol instead of the marker lines: one
 `progress <0..1> <step title>` per step and per percent of the long steps (UTF-8), the reason last when it stops
-(`SETUP STOPPED: ...`, exit 1), `wrong-input game <reason>` first when the game files are missing, of another
+(`SETUP STOPPED: ...`, exit 1), `wrong-input game <reason>` (or `wrong-input dolphintool <reason>`) first when the game files are missing, of another
 game or do not match the hashes. No shortcuts, no registry entry, writes only inside the release folder (and
 `RECOMPLAUNCHER_DATA`). **Already built:** the release stamp holds `VERSION.txt` and the verified-files stamp; it
 is deleted before the build and written after the last step. When the step runs without `--game`, the exe exists

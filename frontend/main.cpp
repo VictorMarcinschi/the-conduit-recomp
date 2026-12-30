@@ -8,7 +8,7 @@
 //                                               4: could not be started). --set sets one of the game's switches for
 //                                               this run and wins over settings.ini. Also what a start by
 //                                               RecompLauncher does (it has menus of its own).
-//   TheConduit --prepare [--game=DIR] [--jobs=N]   set up without a window, progress on stdout (RecompLauncher's setup)
+//   TheConduit --prepare [--game=PATH] [--dolphintool=EXE] [--jobs=N]   set up without a window, progress on stdout (RecompLauncher's setup)
 //   TheConduit --preview DIR [--size WxH]       every page as PNG, offscreen
 //   --user DIR                                  another user folder (settings, saves)
 #include <windows.h>
@@ -300,6 +300,7 @@ struct App {
       case Page::Home: return int(home_items().size());
       case Page::Settings: return int(st::table().size());
       case Page::Controls: return in::kActions;
+      case Page::Setup: return setup.state == Setup::kRunning || setup.state == Setup::kDone ? 1 : int(setup_items().size());
       default: return 1;
     }
   }
@@ -330,7 +331,7 @@ struct App {
       case Page::Setup:
         if (setup.state == Setup::kRunning) break;
         if (setup.state == Setup::kDone) go(Page::Home);
-        else choose_disc();
+        else setup_item(setup_items()[size_t(std::clamp(sel, 0, count() - 1))]);
         break;
     }
   }
@@ -367,10 +368,25 @@ struct App {
     if (code) say("The game stopped: " + exit_reason(running, code), kRed, 20);
   }
   bool have_disc() const { return exists(paths.disc + "/sys/main.dol") || exists(paths.disc + "/DATA/sys/main.dol"); }
-  void choose_disc() {
-    if (have_disc()) return setup.start(paths, "");
-    std::string dir;
-    if (pick_folder(hwnd, "The extracted DATA partition of your disc (the folder with sys and files)", &dir)) setup.start(paths, dir);
+  // the set-up page's buttons, the likely one first
+  enum SetupItem { kBuild, kPickFile, kPickFolder, kPickTool };
+  std::vector<SetupItem> setup_items() const {
+    const bool failed = setup.state == Setup::kFailed;
+    if (failed && setup.needs_tool) return {kPickTool, kPickFile, kPickFolder};
+    if (!have_disc()) return {kPickFile, kPickFolder};
+    if (failed) return {kBuild, kPickFile, kPickFolder};  // the files that are here may be the reason
+    return {kBuild};
+  }
+  void setup_item(SetupItem i) {
+    std::string p;
+    if (i == kBuild) setup.start(paths, "");
+    if (i == kPickFile && pick_file(hwnd, "Your disc image of The Conduit, or an archive with it", "Disc images and archives",
+                                    "*.iso;*.wbfs;*.rvz;*.wia;*.gcz;*.ciso;*.zip;*.7z;*.rar", &p)) setup.start(paths, p);
+    if (i == kPickFolder && pick_folder(hwnd, "The extracted DATA partition of your disc (the folder with sys and files)", &p)) setup.start(paths, p);
+    if (i == kPickTool && pick_file(hwnd, "DolphinTool.exe in your Dolphin folder", "DolphinTool", "DolphinTool.exe", &p)) {
+      const std::string game = setup.game;
+      setup.start(paths, game, p);
+    }
   }
 
   // ---- drawing ----
@@ -532,15 +548,22 @@ struct App {
       y += 18;
     };
     if (setup.state == Setup::kIdle || setup.state == Setup::kFailed) {
-      para("This program contains nothing from the game. It turns your own copy into a Windows program, on this PC, once.", kText);
-      para("You need your own disc of the Wii game (Europe, RCJP8P, or USA, RCJE8P), extracted: open your disc image in Dolphin, choose "
-           "Properties, Filesystem, right-click Data Partition and extract the entire partition. Then select that folder here.", kText);
-      para("The set-up uses Visual Studio with C++, clang-cl and CMake, the Vulkan SDK and Python 3.12. It says what is missing.", kDim);
-      if (have_disc()) para("Your game files are here already; only the program has to be built.", kText);
-      if (setup.state == Setup::kFailed) para(setup.text, kRed);
-      c.panel(150, y, 430, 66, with_alpha(kLight, a), 6, 2, 0, 0.10f);
-      c.text(1, have_disc() ? "Build the game" : "Select the folder", 365, y + 44, 32, with_alpha(kLight, a), 1);
-      hits.push_back({150, y, 430, 66, kIdHome});
+      const bool failed = setup.state == Setup::kFailed;  // then the reason needs the room
+      if (!failed) para("This program contains nothing from the game. It turns your own copy into a Windows program, on this PC, once.", kText);
+      para("You need your own copy of the Wii game (Europe, RCJP8P, or USA, RCJE8P): a disc image (ISO, WBFS, RVZ), the folder of its "
+           "extracted data partition, or a ZIP, 7z or RAR with either. A disc image also needs Dolphin on this PC, which extracts it.", kText);
+      if (!failed) para("The set-up uses Visual Studio with C++, clang-cl and CMake, the Vulkan SDK and Python 3.12. It says what is missing.", kDim);
+      if (have_disc() && !failed) para("Your game files are here already; only the program has to be built.", kText);
+      if (failed) para(setup.text, kRed);
+      static const char* kLabels[] = {"Build the game", "Select disc image or archive", "Select extracted folder", "Select DolphinTool.exe"};
+      const auto items = setup_items();
+      for (int i = 0; i < int(items.size()); ++i) {
+        const bool f = i == sel;
+        c.panel(150, y, 560, 60, with_alpha(f ? kLight : kFaint, a), 6, 2, 0, f ? 0.10f : 0.03f);
+        c.text(1, kLabels[items[size_t(i)]], 430, y + 41, 30, with_alpha(f ? kLight : kText, a), 1);
+        hits.push_back({150, y, 560, 60, kIdHome + i});
+        y += 74;
+      }
     } else {
       para(setup.state == Setup::kDone ? "Everything is ready." : setup.text, kText);
       c.panel(160, y, 1150, 14, with_alpha(kFaint, a), 4, 1.5f);
@@ -571,7 +594,10 @@ struct App {
     lx = approach(lx, tx, 5, float(dt));
     ly = approach(ly, ty, 5, float(dt));
     if (capture && time > capture_until) capture = 0;
-    if (setup.poll() && setup.state == Setup::kDone) say("The game is ready to play.", kLight), disc_icon();
+    if (setup.poll()) {
+      sel = page == Page::Setup ? 0 : sel;
+      if (setup.state == Setup::kDone) say("The game is ready to play.", kLight), disc_icon();
+    }
   }
 
   // ---- mouse ----
@@ -593,7 +619,7 @@ struct App {
     if (id >= kIdPad) sel = id - kIdPad, col = 1;
     else if (id >= kIdKey) sel = id - kIdKey, col = 0;
     else if (id >= kIdSetting) sel = id % 1000;
-    else if (id >= kIdHome && page == Page::Home) sel = id - kIdHome;
+    else if (id >= kIdHome && (page == Page::Home || page == Page::Setup)) sel = id - kIdHome;
   }
   void click(float x, float y) {
     const int id = hit(x, y);
@@ -789,6 +815,10 @@ int previews(App& app, const std::string& dir) {
   shot("setup_running");
   app.setup.state = Setup::kFailed, app.setup.text = "sys/main.dol is not The Conduit (RCJP8P or RCJE8P).";
   shot("setup_failed");
+  app.setup.text = "reading a disc image needs DolphinTool.exe, because this project never decrypts discs itself. It comes with Dolphin "
+                   "(https://dolphin-emu.org/download/): download Dolphin, unpack it, then choose its DolphinTool.exe.";
+  app.setup.needs_tool = true;
+  shot("setup_needs_dolphintool");
   return bad ? 1 : 0;
 }
 
@@ -799,7 +829,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   using namespace fe;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   App app;
-  std::string preview, game, jobs, extra, user;
+  std::string preview, game, tool, jobs, extra, user;
   uint32_t pw = 1920, ph = 1080;
   bool prepare = false, play = false;
   int argc = 0;
@@ -810,6 +840,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (a == "--prepare") prepare = true;
     else if (a == "--play") play = true;
     else if (a.rfind("--game=", 0) == 0) game = a.substr(7);
+    else if (a.rfind("--dolphintool=", 0) == 0) tool = a.substr(14);
     else if (a.rfind("--jobs=", 0) == 0) jobs = a.substr(7);
     else if (a.rfind("--set=WRC_", 0) == 0) {
       const size_t eq = a.find('=', 6);
@@ -823,7 +854,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   }
   LocalFree(argv);
   app.paths = find_paths(user);
-  if (prepare) return run_prepare(app.paths, game, jobs);
+  if (prepare) return run_prepare(app.paths, game, tool, jobs);
   if ((GetEnvironmentVariableW(L"RECOMPLAUNCHER", nullptr, 0) || GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", nullptr, 0)) && preview.empty()) play = true;  // it has its own menus
   if (play) {
     std::string err;

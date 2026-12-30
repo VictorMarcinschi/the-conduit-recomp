@@ -6,10 +6,20 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your extracted DATA partition of The Conduit (Wii; Europe / PAL RCJP8P, or USA RCJE8P): the folder with sys and files.",
-      "help": "Extract it from your own disc image with Dolphin (Properties > Filesystem > Data Partition > Extract Entire Partition) or DolphinTool. The setup checks every file and keeps a copy in the game's folder.",
-      "formats": [{ "type": "folder" }],
-      "check": { "file": "sys/main.dol" }
+      "label": "Your copy of The Conduit (Wii; Europe / PAL RCJP8P, or USA RCJE8P): a disc image (.iso, .wbfs, .rvz), the extracted DATA partition (the folder with sys and files), or a .zip, .7z or .rar with either.",
+      "help": "The setup checks every file and keeps a copy in the game's folder. A disc image also needs Dolphin on this PC: its DolphinTool.exe extracts the game.",
+      "formats": [
+        { "type": "file", "extensions": ["iso", "wbfs", "rvz", "wia", "gcz", "ciso", "zip", "7z", "rar"] },
+        { "type": "folder" }
+      ]
+    },
+    {
+      "id": "dolphintool",
+      "label": "DolphinTool.exe from your Dolphin folder (for a disc image)",
+      "help": "Only needed when the setup doesn't find Dolphin by itself. It comes with Dolphin for Windows (dolphin-emu.org).",
+      "role": "other",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["exe"] }]
     }
   ],
   "start": {
@@ -17,7 +27,7 @@
   },
   "prepare": {
     "program": ["TheConduit.exe"],
-    "args": ["--prepare", "--game={input:game}"],
+    "args": ["--prepare", "--game={input:game}", "--dolphintool={input:dolphintool}"],
     "label": "Recompiling and building the game on this PC",
     "done": ["{install}/build/release/conduit.exe", "{install}/build/release/wrc_release_stamp.txt"],
     "keeps_copy": true

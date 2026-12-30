@@ -183,7 +183,7 @@ function Inside([string]$p) { $p.StartsWith($Root + '\', [StringComparison]::Ord
 
 # what goes, by category: item key -> category (program items always go)
 $category = @{ build = 'program'; generated = 'program'; icon = 'program'; play = 'program'; log = 'program'; choices = 'program'
-               verified = 'program'; user = 'saves'; game = 'game' }
+               verified = 'program'; import = 'program'; imported = 'program'; dolphintool = 'program'; user = 'saves'; game = 'game' }
 $catName = @{ saves = 'saves and settings'; game = 'game files' }
 $plan = New-Object System.Collections.Generic.List[object]   # paths to remove
 $kept = New-Object System.Collections.Generic.List[string]   # lines for README-kept / the result

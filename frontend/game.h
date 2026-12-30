@@ -33,4 +33,6 @@ struct Launch {
 bool launch_game(const Paths& p, const std::string& extra, Launch* out, std::string* err);
 std::string exit_reason(const Launch& l, DWORD code);  // one sentence for the player
 bool pick_folder(HWND owner, const char* title, std::string* out);
+// `patterns`: "*.iso;*.wbfs", called `kind` in the dialog
+bool pick_file(HWND owner, const char* title, const char* kind, const char* patterns, std::string* out);
 }  // namespace fe

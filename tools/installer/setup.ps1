@@ -1,14 +1,17 @@
 <#
-Setup of The Conduit for Windows (Wii, PAL RCJP8P or USA RCJE8P): from your own extracted game files to a playable game,
+Setup of The Conduit for Windows (Wii, PAL RCJP8P or USA RCJE8P): from your own copy of the game to a playable game,
 all built on this PC (docs/PACKAGING.md). Nothing from the disc is part of this project: the setup checks your
-files, recompiles the game's code and builds the executable locally. It never decrypts and holds no keys: you
-extract the game's DATA partition yourself (Dolphin / DolphinTool, see INSTALL.txt).
+files, recompiles the game's code and builds the executable locally. It never decrypts and holds no keys: disc images
+are extracted by your own DolphinTool.exe (it comes with Dolphin, see INSTALL.txt; gamefiles.ps1).
 
-  setup.cmd                                     (uses gamedata\extracted, or asks for the folder)
+  setup.cmd                                     (uses gamedata\extracted, or asks for your copy)
+  setup.cmd -Game "E:\dumps\The Conduit.iso"     (a disc image: .iso .wbfs .rvz .wia .gcz .ciso)
+  setup.cmd -Game "E:\dumps\The Conduit.7z"      (.zip .7z .rar holding an image or the extracted folder)
   setup.cmd -GameFolder E:\dumps\RCJP8P         (copied into gamedata\extracted, then checked)
   setup.cmd -GameFolder E:\dumps\RCJP8P -InPlace (read where it is; that folder must then stay)
 
-Options: -UserDir userdata  -Jobs <n> (parallel compiles; default from the memory)  -NoShortcut
+Options: -DolphinTool <path of DolphinTool.exe or its folder> (for disc images; found by itself where Dolphin is installed)
+  -UserDir userdata  -Jobs <n> (parallel compiles; default from the memory)  -NoShortcut
   -NonInteractive (fail instead of asking)  -SkipBuild (reuse an existing build)
   -PcOff <list>  PC additions to turn off in the shortcut (play.cmd): fps,res,fullscreen,bodies,
                  frames,present,preload,shaders,idle,quit or all.
@@ -33,7 +36,7 @@ The setup records what it creates in gamedata\install_manifest.ini (the uninstal
 there; tools\installer\uninstall.ps1).
 #>
 param(
-    [string]$GameFolder = '', [switch]$InPlace,
+    [Alias('Game')][string]$GameFolder = '', [switch]$InPlace, [string]$DolphinTool = '',
     [string]$UserDir = 'userdata', [int]$Jobs = 0,
     [switch]$NoShortcut, [switch]$NonInteractive, [switch]$SkipBuild,
     [string]$PcOff = '', [string]$PcOn = '', [string]$ResScale = 'auto',
@@ -100,6 +103,7 @@ function Step([int]$n, [string]$title, [string]$what) {
     if ($what) { Note $what }
 }
 function Fail([string]$m) {
+    Clear-Staging
     Write-Host ''
     if ($Launcher) {
         Write-Host "Nothing is lost: fix the problem and press Set Up again. Finished steps are skipped. Full log: $LogFile"
@@ -121,8 +125,8 @@ function Fail([string]$m) {
     exit 1
 }
 # the player's game files are wrong: RecompLauncher asks for them again (wrong-input), then the usual stop
-function Fail-Input([string]$m) {
-    if ($Launcher) { Write-Host ("wrong-input game {0}" -f (($m -split "`r?`n")[0])) }
+function Fail-Input([string]$m, [string]$id = 'game') {
+    if ($Launcher) { Write-Host ("wrong-input $id {0}" -f (($m -split "`r?`n")[0])) }
     Fail $m
 }
 # runs a program, shows its output and turns progress it prints into ##PROGRESS markers.
@@ -341,6 +345,7 @@ function Test-GameId([string]$root) {
     $fs = [IO.File]::OpenRead($boot); try { [void]$fs.Read($b, 0, 6) } finally { $fs.Close() }
     return [Text.Encoding]::ASCII.GetString($b)
 }
+. (Join-Path $PSScriptRoot 'gamefiles.ps1')  # disc images and archives
 
 # built for this release from these game files before? (RecompLauncher runs the setup step after every new release;
 # with no game folder given, a finished build of the same release and the same verified files is kept as it is)
@@ -370,14 +375,15 @@ Say 'The setup goes through these steps (finished ones are skipped when you run 
 Say '  1  check this computer                         (seconds)'
 Say '  2  check Visual Studio and the Vulkan SDK,     (a few minutes)'
 Say '     build the recompiler'
-Say '  3  your game files: copy and verify            (about a minute)'
+Say '  3  your game files: extract or copy, verify    (one to a few minutes)'
 Say '  4  recompile the game code                     (seconds)'
 Say '  5  build the game                              (2-10 minutes, depending on the CPU)'
 Say '  6  icon, play.cmd and shortcuts                (seconds)'
 Say ''
 Say 'Before you start, have ready:'
 Say '  - Visual Studio 2022 or newer with the C++ workload, Clang and CMake tools; the Vulkan SDK'
-Say '  - the DATA partition of your own The Conduit disc (PAL RCJP8P or USA RCJE8P), extracted with Dolphin / DolphinTool'
+Say '  - your own copy of The Conduit (PAL RCJP8P or USA RCJE8P): a disc image (then also Dolphin, for its DolphinTool.exe),'
+Say '    the extracted DATA partition, or a .zip / .7z / .rar with either'
 Record 'install' 'title' $TitleId
 Record 'install' 'root' $Repo
 $ver = Join-Path $Repo 'VERSION.txt'
@@ -462,34 +468,71 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $recomp)) { Fail "the recompiler was not built ($recomp)" }
 Say 'recompiler ready'
 
-Step 3 'Your game files' 'Your extracted DATA partition: every file is checked before anything is built.'
+Step 3 'Your game files' 'Your copy of the game: every file is checked before anything is built.'
 $src = $null
 if (-not $GameFolder) {
     $src = Find-GameRoot $Extracted
     if ($src) { Say "using the game files in $src" }
     else {
         Say "There are no game files in $Extracted yet."
-        Say 'Extract the DATA partition of your disc (INSTALL.txt says how), then give the folder that holds sys\ and files\.'
-        if ($Launcher) { Fail-Input 'there are no game files yet: choose your extracted DATA partition (the folder with sys and files).' }
-        $GameFolder = Ask 'Path of your extracted game files (it is copied into gamedata\extracted)'
+        Say 'Give your disc image (.iso, .wbfs, ...), the folder of its extracted DATA partition (it holds sys\ and files\), or an archive with either.'
+        if ($Launcher) { Fail-Input 'there are no game files yet: choose your disc image, its extracted DATA partition (the folder with sys and files), or an archive with either.' }
+        $GameFolder = Ask 'Path of your disc image, extracted folder or archive (the game files are put into gamedata\extracted)'
     }
 }
+# the file list for the disc in a folder (the USA disc has its own)
+function Use-Disc([string]$root) {
+    $script:id = Test-GameId $root
+    $script:usa = $script:id -eq 'RCJE8P'
+    $script:expect = @(Read-HashList $(if ($script:usa) { Join-Path $Repo 'tools\recomp\config\RCJE8P\extract_sha1.txt' } else { $HashList }))
+    $script:expBytes = [int64](($script:expect | Measure-Object size -Sum).Sum)
+}
+# what the game files look like now: the folder, file count, bytes and the newest write time
+function Files-Stamp([string]$root) {
+    $nFiles = 0; $sumBytes = [int64]0; $newest = [int64]0
+    foreach ($e in $expect) {
+        $f = Get-Item -LiteralPath (Join-Path $root $e.path) -ErrorAction SilentlyContinue
+        if (-not $f) { continue }
+        $nFiles++; $sumBytes += $f.Length
+        if ($f.LastWriteTimeUtc.Ticks -gt $newest) { $newest = $f.LastWriteTimeUtc.Ticks }
+    }
+    return "{0}`t{1}`t{2}`t{3}" -f $root, $nFiles, $sumBytes, $newest
+}
+$stampFile = Join-Path $Gamedata 'setup_verified.txt'
 $copyNeeded = $false
+$imported = ''  # the stamp of the image or archive the files come from in this run
 if ($GameFolder) {
-    $src = Find-GameRoot $GameFolder
-    if (-not $src) { Fail-Input "there is no sys\main.dol in $GameFolder or one folder below it: choose the folder of the extracted DATA partition (it holds sys\ and files\)" }
-    $copyNeeded = -not $InPlace -and -not ($src.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase))
+    $GameFolder = First-Part $GameFolder
+    $kind = Game-Kind $GameFolder
+    if (-not $kind) { Fail-Input "not found: $GameFolder" }
+    if ($kind -eq 'other') { Fail-Input "this file is not a disc image ($($ImageExt -join ' ')) or an archive ($($ArchiveExt -join ' ')): $GameFolder" }
+    if ($kind -eq 'folder') {
+        $src = Find-GameRoot $GameFolder
+        if (-not $src -and ($image = Find-Image $GameFolder)) { $GameFolder = $image; $kind = 'image' }  # (a folder that holds the image)
+    }
+    if ($kind -eq 'folder') {
+        if (-not $src) { Fail-Input "there is no sys\main.dol in $GameFolder or one folder below it, and no disc image: choose the folder of the extracted DATA partition (it holds sys\ and files\), a disc image or an archive" }
+        $copyNeeded = -not $InPlace -and -not ($src.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase))
+    } else {
+        if ($InPlace) { Note '-InPlace is for an extracted folder: the game files of an image or archive go into gamedata\extracted' }
+        $imported = Source-Stamp $GameFolder
+        $have = Find-GameRoot $Extracted
+        if ($have) { Use-Disc $have }
+        if ($have -and (Test-Path -LiteralPath $ImportStamp) -and ((Get-Content -LiteralPath $ImportStamp -Raw).Trim() -eq $imported) -and
+            (Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFile -Raw).Trim() -eq (Files-Stamp $have))) {
+            Say "the files of $GameFolder are in $have already"
+            $src = $have; $imported = ''
+        } else {
+            $src = Import-Game (Get-Item -LiteralPath $GameFolder).FullName $kind
+        }
+    }
 }
-$id = Test-GameId $src
-$usa = $id -eq 'RCJE8P'
-if ($usa) {
-    Say 'USA disc (RCJE8P): same program as the European disc'
-    $expect = @(Read-HashList (Join-Path $Repo 'tools\recomp\config\RCJE8P\extract_sha1.txt'))
-    $expBytes = [int64](($expect | Measure-Object size -Sum).Sum)
-}
+Use-Disc $src
+if ($usa) { Say 'USA disc (RCJE8P): same program as the European disc' }
 elseif ($id -ne $TitleId) { Fail-Input "the game files in $src are $(if ($id) { "game $id" } else { 'not a Wii disc (no sys\boot.bin)' }), not The Conduit PAL ($TitleId) or USA (RCJE8P). Other versions are not supported." }
+$target = Join-Path $Extracted 'DATA'
 if ($copyNeeded) {
-    $target = Join-Path $Extracted 'DATA'
+    if (Test-Path -LiteralPath $stampFile) { Remove-Item -LiteralPath $stampFile -Force }  # (until the new files are checked)
     Record 'items' 'game' (Rel $Extracted)  # (recorded before the copy: a stopped copy leaves part of it)
     Say "copying the game files from $src to $target (2.5 GB) ..."
     $done = [int64]0; $n = 0
@@ -510,20 +553,13 @@ if ($copyNeeded) {
     $src = $target
 }
 $game = $src
-if (Inside-Repo $game) { Record 'items' 'game' (Rel $(if ($game.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase)) { $Extracted } else { $game })) }
+if ($imported) { Record 'items' 'game' (Rel $Extracted) }
+elseif (Inside-Repo $game) { Record 'items' 'game' (Rel $(if ($game.StartsWith($Extracted + '\', [StringComparison]::OrdinalIgnoreCase)) { $Extracted } else { $game })) }
 else { Record 'items' 'game_external' $game }
-# verified before? (the stamp lists the folder, file count, bytes and the newest write time: then nothing changed)
-$stampFile = Join-Path $Gamedata 'setup_verified.txt'
+# verified before and nothing changed since? (files from an image or archive are always checked, before they replace any)
 Record 'items' 'verified' 'gamedata\setup_verified.txt'
-$nFiles = 0; $sumBytes = [int64]0; $newest = [int64]0
-foreach ($e in $expect) {
-    $f = Get-Item -LiteralPath (Join-Path $game $e.path) -ErrorAction SilentlyContinue
-    if (-not $f) { continue }
-    $nFiles++; $sumBytes += $f.Length
-    if ($f.LastWriteTimeUtc.Ticks -gt $newest) { $newest = $f.LastWriteTimeUtc.Ticks }
-}
-$stamp = "{0}`t{1}`t{2}`t{3}" -f $game, $nFiles, $sumBytes, $newest
-if ((Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFile -Raw).Trim() -eq $stamp)) {
+$stamp = Files-Stamp $game
+if (-not $imported -and (Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFile -Raw).Trim() -eq $stamp)) {
     Say "game files: verified before and unchanged ($(@($expect).Count) files, $([math]::Round($expBytes / 1GB, 2)) GB)"
 } else {
     Say "checking all $(@($expect).Count) game files (size and SHA-1) ..."
@@ -542,10 +578,25 @@ if ((Test-Path -LiteralPath $stampFile) -and ((Get-Content -LiteralPath $stampFi
         Progress $done $expBytes
     }
     if ($bad.Count) {
-        Fail-Input ("{0} of the {1} game files in {2} do not match the disc ($id):`n  {3}`nExtract the DATA partition of your disc again (INSTALL.txt). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First 30) -join "`n  "))
+        Fail-Input ("$(if ($imported) { 'this copy is damaged or incomplete: {0} of its {1} game files' } else { '{0} of the {1} game files in {2}' }) do not match the disc ($id):`n  {3}`n$(if ($imported) { 'Dump your disc again' } else { 'Extract the DATA partition of your disc again (INSTALL.txt)' }). A modified or other version of the game cannot be used." -f $bad.Count, @($expect).Count, $game, (@($bad | Select-Object -First $(if ($Launcher) { 3 } else { 30 })) -join "`n  "))
+    }
+    if ($imported) {
+        if (Test-Path -LiteralPath $stampFile) { Remove-Item -LiteralPath $stampFile -Force }
+        foreach ($e in $expect) {
+            $to = Join-Path $target $e.path
+            New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+            Move-Item -LiteralPath (Join-Path $game $e.path) -Destination $to -Force
+        }
+        Clear-Staging
+        $game = $target
+        $stamp = Files-Stamp $game
     }
     Set-Content -LiteralPath $stampFile -Value $stamp -Encoding UTF8
     Say "game files: all $(@($expect).Count) files verified ($([math]::Round($expBytes / 1GB, 2)) GB), SHA-1 of main.dol $($dolExp.sha.Substring(0, 8).ToLowerInvariant())... as expected"
+}
+if ($imported) {
+    Set-Content -LiteralPath $ImportStamp -Value $imported -Encoding UTF8
+    Record 'items' 'imported' 'gamedata\import_source.txt'
 }
 
 Step 4 'Recompiling the game code' 'The Wii program (main.dol, PowerPC) is translated to C++ on this PC (seconds).'

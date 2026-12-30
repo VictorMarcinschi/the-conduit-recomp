@@ -9,8 +9,9 @@ holds no game code: it writes `settings.ini` and starts `build\release\conduit.e
   controls, sound, advanced. Keep `recomplauncher.json` in step with it.
 - **Controls:** every action's keys and buttons (`runtime/input/bindings.cpp`), rebindable. A key taken from another
   action is reported.
-- **Set Up:** runs `tools\installer\setup.ps1 -Launcher` on the chosen extracted folder, with progress. When
-  `gamedata\extracted` already holds the game, it only builds.
+- **Set Up:** runs `tools\installer\setup.ps1 -Launcher` on the chosen disc image, archive or extracted folder,
+  with progress. When `gamedata\extracted` already holds the game, it only builds. After a stop every choice is offered
+  again, and "Select DolphinTool.exe" when that was missing (docs/PACKAGING.md "Disc images and archives").
 
 ## settings.ini
 
@@ -26,7 +27,7 @@ stay. Bindings become `WRC_KEYS` / `WRC_PAD`.
 |---|---|
 | (nothing) | the menu |
 | `--play`, `--set=WRC_X=v`, or any option of the game | straight into the game; its exit code. 3: not built yet, 4: could not be started |
-| `--prepare [--game=DIR] [--jobs=N]` | the set-up without a window (RecompLauncher) |
+| `--prepare [--game=PATH] [--dolphintool=EXE] [--jobs=N]` | the set-up without a window (RecompLauncher) |
 | `--preview DIR [--size WxH]` | every page as PNG, offscreen |
 | `--user DIR` | another user folder |
 

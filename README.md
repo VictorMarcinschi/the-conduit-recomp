@@ -12,8 +12,8 @@ translated to Vulkan, and the DSP's audio work (AX) is mixed by native code.
 
 **You need your own copy of the game.** This repository contains no game code, no game assets, no
 keys and nothing generated from them. You build the executable on your own PC from your own disc;
-the result stays on your machine. The project never decrypts anything: you extract the game
-partition yourself with a tool of your choice.
+the result stays on your machine. The project never decrypts anything: a disc image is extracted by
+your own copy of Dolphin, or by you with a tool of your choice.
 
 Target: **RCJP8P** (Europe / PAL, English, French, German, Spanish, Italian).
 
@@ -84,8 +84,11 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   | MD5 | `f634e02cd78096459411182b66207f8f` |
   | CRC32 | `ACF43A74` |
 
-- **A tool that extracts the game's DATA partition**, such as Dolphin / DolphinTool or Wiimms ISO
-  Tools (wit). This project contains no keys and never decrypts.
+  The setup takes a disc image (ISO, also CleanRip's `.part0.iso` pieces; WBFS, RVZ, WIA, GCZ, CISO), the
+  extracted DATA partition, or a ZIP, 7z or RAR holding either.
+- **[Dolphin](https://dolphin-emu.org/download/)** for a disc image: the setup runs its `DolphinTool.exe`
+  to extract the game, because this project contains no keys and never decrypts. Not needed when the DATA
+  partition is already extracted (Dolphin or Wiimms ISO Tools can do that).
 - **A Windows 10/11 x64 PC** with a CPU that supports **AVX2 and FMA** and a **Vulkan 1.3** GPU.
   Ray-traced effects need a GPU with Vulkan ray queries (`VK_KHR_ray_query`).
 - **Build tools:** Visual Studio 2022 or newer with the C++ workload and its clang-cl / CMake /
@@ -96,14 +99,14 @@ ambient occlusion on (`WRC_RT_AO=1`).*
 
 Each [release](https://github.com/VictorMarcinschi/the-conduit-recomp/releases) is a portable zip,
 `TheConduitRecomp-<version>-Windows-x64.zip`, with no game data and no installer: unpack it into a
-folder of its own. The game is then built on your PC from your own extracted DATA partition (the
+folder of its own. The game is then built on your PC from your own disc image or extracted DATA partition (the
 build tools in [What you need](#what-you-need) must be installed first; 5 to 15 minutes):
 
-- **With [RecompLauncher](https://recomplauncher.com):** add the game, choose your extracted folder
-  when it asks and press Set Up (it runs `TheConduit.exe --prepare`, from `recomplauncher.json`).
+- **With [RecompLauncher](https://recomplauncher.com):** add the game, choose your disc image, archive
+  or extracted folder when it asks and press Set Up (it runs `TheConduit.exe --prepare`, from `recomplauncher.json`).
   Its settings page has the PC additions; saves go to `recompdata\user`.
-- **With `TheConduit.exe`:** start it, choose Set Up and select your extracted folder.
-- **In a console:** `setup.cmd -GameFolder "<your extracted folder>"` in the unpacked folder does the
+- **With `TheConduit.exe`:** start it, choose Set Up and select your disc image, archive or extracted folder.
+- **In a console:** `setup.cmd -Game "<your disc image, archive or extracted folder>"` in the unpacked folder does the
   same in a console and makes `play.cmd` and shortcuts. Start the game with `TheConduit.exe` or
   `play.cmd`.
 
