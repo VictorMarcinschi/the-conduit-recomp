@@ -389,3 +389,4 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   (`E:\games\Dumps\Wii`). Files are hashed before they replace any: DolphinTool returns 0 for a truncated image. Works in RecompLauncher (by hand).
 - 2026-12-30: **Setup installs missing build tools** (docs/PACKAGING.md "Installing the build tools"): Visual Studio Community, the Vulkan SDK, Dolphin; opt-in, the player
   accepts the licences (a tick, "Accept and install", `y`), downloads checked by signature / pinned SHA-256. Checked with stand-ins for the installers; a real run on a PC without them is pending.
+- 2026-12-30: **Release v0.3.0**: disc images, archives and build tools in Set Up. Package from a clean clone when `package\The Conduit` holds a set-up game (make_package deletes it).
