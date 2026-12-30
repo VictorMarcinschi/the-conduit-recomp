@@ -24,9 +24,10 @@ FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
     LTEXT           "", IDC_PRE_SUMMARY, 0, 0, 340, 18
     LISTBOX         IDC_PRE_LIST, 0, 20, 340, 172, LBS_OWNERDRAWVARIABLE | LBS_NOINTEGRALHEIGHT | LBS_NOSEL | WS_VSCROLL | WS_BORDER
-    PUSHBUTTON      "&Re-check", IDC_PRE_RECHECK, 0, 200, 64, 14
-    PUSHBUTTON      "Add the &Visual Studio parts...", IDC_PRE_VS, 70, 200, 124, 14
-    PUSHBUTTON      "Get the Vul&kan SDK...", IDC_PRE_VULKAN, 200, 200, 96, 14
+    PUSHBUTTON      "&Re-check", IDC_PRE_RECHECK, 0, 200, 46, 14
+    PUSHBUTTON      "&Install what is missing...", IDC_PRE_INSTALL, 50, 200, 96, 14
+    PUSHBUTTON      "Add the &Visual Studio parts...", IDC_PRE_VS, 150, 200, 104, 14
+    PUSHBUTTON      "Get the Vul&kan SDK...", IDC_PRE_VULKAN, 258, 200, 82, 14
 END
 
 IDD_GAME DIALOGEX 0, 0, PAGE_W, PAGE_H

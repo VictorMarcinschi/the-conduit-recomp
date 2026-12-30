@@ -137,6 +137,7 @@ function Find-DolphinTool([string]$given) {
     if (Test-Path -LiteralPath $ToolStamp) { if ($t = Tool-In ("$(Get-Content -LiteralPath $ToolStamp -Raw)".Trim())) { return $t } }
     $cmd = Get-Command DolphinTool.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
+    if ($t = Tool-In $DolphinDir) { return $t }
     foreach ($base in @($Repo, $env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs')) | Where-Object { $_ }) {
         foreach ($d in @(Get-ChildItem -LiteralPath $base -Directory -Filter 'Dolphin*' -ErrorAction SilentlyContinue)) {
             if ($t = Tool-In $d.FullName) { return $t }
@@ -158,13 +159,15 @@ function Expand-Image([string]$image, [string]$out) {
     $id = Image-Id $image
     if ($id -and $GameIds -notcontains $id) { Fail-Input "this disc image is game $id, not The Conduit PAL (RCJP8P) or USA (RCJE8P). Other versions are not supported." }
     $tool = Find-DolphinTool $DolphinTool
-    if (-not $tool -and -not $NonInteractive) {
+    if (-not $tool -and -not $NonInteractive -and -not (In-List $InstallTools 'dolphin')) {
         Say 'A disc image needs DolphinTool.exe, which comes with Dolphin (https://dolphin-emu.org/download/): this project never decrypts.'
-        $tool = Find-DolphinTool (Ask 'Path of DolphinTool.exe, or of your Dolphin folder')
+        $given = Ask 'Path of DolphinTool.exe or of your Dolphin folder, or just Enter to download Dolphin (20 MB)'
+        if ($given) { $tool = Find-DolphinTool $given } else { $script:InstallTools += ',dolphin' }
     }
+    if (-not $tool -and (In-List $InstallTools 'dolphin')) { $tool = Get-Dolphin }
     if (-not $tool) {
         Fail-Input ("reading a disc image needs DolphinTool.exe, because this project never decrypts discs itself. It comes with Dolphin " +
-            "(https://dolphin-emu.org/download/): download Dolphin, unpack it, then $(if ($Launcher) { 'choose its DolphinTool.exe' } elseif ($Wizard) { "put its folder into $Repo and press Retry" } else { 'run setup.cmd with -DolphinTool <path of DolphinTool.exe>' }).") 'dolphintool'
+            "(https://dolphin-emu.org/download/): download Dolphin, unpack it, then $(if ($Launcher) { 'choose its DolphinTool.exe' } elseif ($Wizard) { "put its folder into $Repo and press Retry" } else { 'run setup.cmd with -DolphinTool <path of DolphinTool.exe>, or with -InstallTools dolphin to have it downloaded' }).") 'dolphintool'
     }
     Say "extracting the DATA partition of $image with $tool ..."
     Need-Space $expBytes 'extract the disc image'

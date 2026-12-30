@@ -42,6 +42,10 @@ what to test, where, which switch, what result means what, status.
   a change of chapter: sounds, loading and level changes as before? The log's `disc preload:` lines
   show what was loaded. `WRC_PRELOAD=0` turns it off.
 
+- **Installing the build tools** (2026-12-30, docs/PACKAGING.md "Installing the build tools"): needs a PC (or a virtual machine)
+  without Visual Studio and the Vulkan SDK. RecompLauncher: tick both on the setup screen, Set Up: two questions for
+  permission, then the build without a stop. The same with "Accept and install" in TheConduit.exe. Also answer No once.
+
 - **Disc images and archives** (2026-12-30, docs/PACKAGING.md "Disc images and archives"). In `TheConduit.exe` of a
   fresh folder: Set Up, "Select disc image or archive", an ISO / WBFS / 7z; without Dolphin in a usual place it should
   ask for DolphinTool.exe and go on once it is chosen. The same in RecompLauncher (new `dolphintool` add-on). Automated:

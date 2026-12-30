@@ -7,7 +7,7 @@
     {
       "id": "game",
       "label": "Your copy of The Conduit (Wii; Europe / PAL RCJP8P, or USA RCJE8P): a disc image (.iso, .wbfs, .rvz), the extracted DATA partition (the folder with sys and files), or a .zip, .7z or .rar with either.",
-      "help": "The setup checks every file and keeps a copy in the game's folder. A disc image also needs Dolphin on this PC: its DolphinTool.exe extracts the game.",
+      "help": "The setup checks every file and keeps a copy in the game's folder. A disc image also needs Dolphin, which Set Up can download: its DolphinTool.exe extracts the game.",
       "formats": [
         { "type": "file", "extensions": ["iso", "wbfs", "rvz", "wia", "gcz", "ciso", "zip", "7z", "rar"] },
         { "type": "folder" }
@@ -29,6 +29,31 @@
     "program": ["TheConduit.exe"],
     "args": ["--prepare", "--game={input:game}", "--dolphintool={input:dolphintool}"],
     "label": "Recompiling and building the game on this PC",
+    "options": [
+      {
+        "id": "visual_studio",
+        "label": "Install Microsoft Visual Studio Community if it's missing",
+        "note": "The compiler that builds the game: about 10 GB, from Microsoft. Leave it off if you have Visual Studio with C++, Clang and CMake. Windows asks for permission.",
+        "os": ["windows"],
+        "args": ["--install=vs", "--accept-license=vs"],
+        "license": { "name": "Microsoft Visual Studio license terms", "url": "https://visualstudio.microsoft.com/license-terms/" }
+      },
+      {
+        "id": "vulkan_sdk",
+        "label": "Install the Vulkan SDK if it's missing",
+        "note": "Builds the game's shaders: about 300 MB to download, from LunarG. Windows asks for permission.",
+        "os": ["windows"],
+        "args": ["--install=vulkan", "--accept-license=vulkan"],
+        "license": { "name": "Vulkan SDK license", "url": "https://vulkan.lunarg.com/license/" }
+      },
+      {
+        "id": "dolphin",
+        "label": "Download Dolphin if it's missing",
+        "note": "Only for a disc image: 20 MB, kept in the game's folder. Its DolphinTool.exe extracts the game.",
+        "os": ["windows"],
+        "args": ["--install=dolphin"]
+      }
+    ],
     "done": ["{install}/build/release/conduit.exe", "{install}/build/release/wrc_release_stamp.txt"],
     "keeps_copy": true
   },
@@ -210,6 +235,6 @@
       "cpu_features": ["avx2"],
       "gpu": "A Vulkan 1.3 GPU"
     },
-    "notes": "Ray-traced effects need a GPU with Vulkan ray queries (VK_KHR_ray_query). The game is built on your PC: Visual Studio 2022 or newer with the C++ workload and its clang-cl / CMake / Ninja components, the Vulkan SDK 1.3 or newer, and Python 3.12. Windows only: the setup step does not run through Proton."
+    "notes": "Ray-traced effects need a GPU with Vulkan ray queries (VK_KHR_ray_query). The game is built on your PC: Visual Studio 2022 or newer with the C++ workload and its clang-cl / CMake / Ninja components, and the Vulkan SDK 1.3 or newer; Set Up can install both. Windows only: the setup step does not run through Proton."
   }
 }

@@ -14,6 +14,7 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 | `setup.cmd` | the console alternative: starts `tools\installer\setup.ps1` (arguments passed on) |
 | `tools/installer/setup.ps1` | the setup's 6 steps, each idempotent; with `-Wizard` the wizard's non-interactive engine, with `-Launcher` RecompLauncher's setup step |
 | `tools/installer/gamefiles.ps1` | step 3's part for disc images and archives, dot-sourced by setup.ps1 (section "Disc images and archives") |
+| `tools/installer/buildtools.ps1` | downloads and installs missing build tools, dot-sourced by setup.ps1 (section "Installing the build tools") |
 | `tools/installer/uninstall.ps1` | the uninstall engine (install record and link-safe walker) |
 | `tools/installer/make_package.ps1` | `package\The Conduit\` + `package\TheConduitRecomp-<version>-Windows-x64.zip` from `git archive HEAD`, refusal list, `TheConduit.exe` |
 | `tools/installer/INSTALL.txt` | the user's guide; moved to the package's top by make_package |
@@ -72,6 +73,29 @@ the PAL folder as ZIP / 7z with 7-Zip and with tar.exe; refused: Conduit 2, trun
 inside, wrong tool; USA <-> PAL switches; the wizard with `--game-folder <file>`. **Not** checked: RAR, WIA, GCZ, CISO,
 split WBFS, RecompLauncher itself with the new inputs.
 
+### Installing the build tools (`buildtools.ps1`, 2026-12-30)
+
+`-InstallTools vs,vulkan,dolphin -AcceptLicenses vs,vulkan` (`-ToolsOnly` stops after step 2). Only missing tools are touched.
+
+| tool | from | checked by | installed with |
+|---|---|---|---|
+| Visual Studio Community (current) | `aka.ms/vs/stable/vs_community.exe` | signature Microsoft Corporation (the file changes with every release) | `--add` NativeDesktop + recommended, Llvm.Clang, CMake.Project `--quiet --norestart --wait` |
+| a Visual Studio 2022+ that lacks parts | its own `Installer\setup.exe` | in Program Files | `modify --installPath ...`, the same parts |
+| Vulkan SDK 1.4.363.1 | sdk.lunarg.com | pinned SHA-256 + signature LunarG, Inc. | `--accept-licenses --default-answer --confirm-command install` |
+| Dolphin 2609b (only when an image needs it) | dl.dolphin-emu.org | pinned SHA-256 | unpacked into `gamedata\dolphin` (7-Zip or tar) |
+
+- **The player accepts the licences, never the program:** a tick in RecompLauncher (`prepare.options` with a `license`; its
+  rules: it starts off), "Accept and install" in our launcher (the page names the terms, a button opens them, the
+  highlight starts elsewhere), Yes in the wizard, `y` in the console. Without `-AcceptLicenses` nothing is downloaded.
+- The two installers need administrator rights: Windows asks for each. They run outside our job, so Cancel does not end them.
+- The uninstaller removes `gamedata\dolphin`, not Visual Studio or the Vulkan SDK.
+- For our launcher a stop prints `missing-tools vs,vulkan`.
+- New versions: change `url`, `file` and `sha256` together, after a build with that version.
+
+Checked 2026-12-30 in a copy with the tools made "missing", downloads from a local server and the installers replaced by a
+log line: every command line, refusals (no licence, wrong hash, changed or foreign signature), Dolphin from download
+to 357 verified files. **Not** checked: the real installers on a PC without the tools, the question for permission.
+
 **Shortcut icon from the disc (step 6):** `files\opening.bnr` of the user's own disc is an IMET header + U8 archive;
 its `meta\icon.bin` is IMD5 + LZ77 (type 0x10) data holding another U8 archive with `arc\timg\ASE_icon.tpl`, the
 97 x 96 RGB5A3 ASE emblem (fallback `raptor_icon_small.tpl`, RGB565). Decoded by a small C# helper in setup.ps1
@@ -98,7 +122,7 @@ Visual Studio is itself one of the prerequisites on the user's PC. It finds its 
 | page | what |
 |---|---|
 | Welcome | what happens, how long, nothing from the disc in the package, the package version |
-| Prerequisites | live checks: Windows 10/11 64-bit, AVX2 + FMA, memory, free disk space, a **Vulkan 1.3 device** (vulkan-1.dll loaded dynamically, no SDK headers: `vkCreateInstance`, `vkEnumeratePhysicalDevices`, apiVersion; CPU devices skipped), **ray queries** (`VK_KHR_ray_query` + `VK_KHR_acceleration_structure`; information only), Visual Studio + C++ workload, clang-cl, CMake + Ninja, the Windows SDK, the **Vulkan SDK** (required), **Python 3.12+** (PEP 514 registry; information only: the setup verifies the files itself, only `tools\disc\verify_extract.py` and the tests use Python), PowerShell 5.1. **Re-check**, **Add the Visual Studio parts...** (VS Installer `modify --add ...NativeDesktop --includeRecommended --add ...VC.Llvm.Clang --add ...VC.CMake.Project` after a confirmation), **Get the Vulkan SDK...** (LunarG's page after a confirmation). Next is blocked while a required item fails |
+| Prerequisites | live checks: Windows 10/11 64-bit, AVX2 + FMA, memory, free disk space, a **Vulkan 1.3 device** (vulkan-1.dll loaded dynamically, no SDK headers: `vkCreateInstance`, `vkEnumeratePhysicalDevices`, apiVersion; CPU devices skipped), **ray queries** (`VK_KHR_ray_query` + `VK_KHR_acceleration_structure`; information only), Visual Studio + C++ workload, clang-cl, CMake + Ninja, the Windows SDK, the **Vulkan SDK** (required), **Python 3.12+** (PEP 514 registry; information only: the setup verifies the files itself, only `tools\disc\verify_extract.py` and the tests use Python), PowerShell 5.1. **Re-check**, **Install what is missing...** (setup.ps1 `-ToolsOnly` in a console window, after a question that names the licences), **Add the Visual Studio parts...** (VS Installer `modify --add ...NativeDesktop --includeRecommended --add ...VC.Llvm.Clang --add ...VC.CMake.Project` after a confirmation), **Get the Vulkan SDK...** (LunarG's page after a confirmation). Next is blocked while a required item fails |
 | Game files | the files already in `gamedata\extracted`, a disc image, archive or folder **brought in** ("File..." / "Folder..."), or a folder **used in place**; validated as you type: `sys\main.dol` found, the game ID in `sys\boot.bin`, main.dol's size and **SHA-1** (BCrypt, memoised per file and time). How to extract with Dolphin / DolphinTool is on the page |
 | Options | user folder, parallel compiles, the **PC additions** (60 fps, resolution: fit my display / 720p / 1080p / 1440p / 4K class / the Wii's own, fullscreen, RT AO, bounce light, shadows; 60 fps and fullscreen ticked, RT unticked = the game's defaults; the RT boxes are disabled without ray queries) |
 | Summary | every choice, the steps with their times, the disk space; Next reads **Install** |
@@ -192,6 +216,8 @@ https://recomplauncher.com/schema/recomplauncher.json) says:
   `keeps_copy`: the files are copied into `gamedata\extracted` (`folders.game`), so after a new release the step
   runs without `--game` and rebuilds from that copy. `done`: `build\release\conduit.exe` and
   `build\release\wrc_release_stamp.txt`.
+- **Options** of the setup step: Visual Studio, the Vulkan SDK (each with its licence, off until ticked) and Dolphin (on):
+  `--install=<tool>` and `--accept-license=<tool>`, each once per tool.
 - **Start** `TheConduit.exe [--set=WRC_NAME=value ...]`: starts `build\release\conduit.exe`; each `--set=` is one
   `WRC_*` switch for this run (the settings page: display, ray tracing, gameplay, controls, advanced) and wins over
   the launcher's own `settings.ini` (docs/LAUNCHER.md; keep the two lists in step). RecompLauncher has menus of its

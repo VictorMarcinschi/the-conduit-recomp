@@ -11,6 +11,9 @@ are extracted by your own DolphinTool.exe (it comes with Dolphin, see INSTALL.tx
   setup.cmd -GameFolder E:\dumps\RCJP8P -InPlace (read where it is; that folder must then stay)
 
 Options: -DolphinTool <path of DolphinTool.exe or its folder> (for disc images; found by itself where Dolphin is installed)
+  -InstallTools vs,vulkan,dolphin   downloads and installs those that are missing (buildtools.ps1); vs and vulkan need
+  -AcceptLicenses vs,vulkan         too: you accept the Microsoft Visual Studio and the Vulkan SDK licence terms
+  -ToolsOnly                        only checks (and installs) the build tools
   -UserDir userdata  -Jobs <n> (parallel compiles; default from the memory)  -NoShortcut
   -NonInteractive (fail instead of asking)  -SkipBuild (reuse an existing build)
   -PcOff <list>  PC additions to turn off in the shortcut (play.cmd): fps,res,fullscreen,bodies,
@@ -37,6 +40,7 @@ there; tools\installer\uninstall.ps1).
 #>
 param(
     [Alias('Game')][string]$GameFolder = '', [switch]$InPlace, [string]$DolphinTool = '',
+    [string]$InstallTools = '', [string]$AcceptLicenses = '', [switch]$ToolsOnly,
     [string]$UserDir = 'userdata', [int]$Jobs = 0,
     [switch]$NoShortcut, [switch]$NonInteractive, [switch]$SkipBuild,
     [string]$PcOff = '', [string]$PcOn = '', [string]$ResScale = 'auto',
@@ -345,7 +349,8 @@ function Test-GameId([string]$root) {
     $fs = [IO.File]::OpenRead($boot); try { [void]$fs.Read($b, 0, 6) } finally { $fs.Close() }
     return [Text.Encoding]::ASCII.GetString($b)
 }
-. (Join-Path $PSScriptRoot 'gamefiles.ps1')  # disc images and archives
+. (Join-Path $PSScriptRoot 'gamefiles.ps1')   # disc images and archives
+. (Join-Path $PSScriptRoot 'buildtools.ps1')  # downloads and installs missing build tools
 
 # built for this release from these game files before? (RecompLauncher runs the setup step after every new release;
 # with no game folder given, a finished build of the same release and the same verified files is kept as it is)
@@ -368,7 +373,7 @@ if ($Launcher -and -not $GameFolder -and (Test-Path -LiteralPath $Exe) -and (Tes
 Mark "LOG $LogFile"
 Write-Host "$GameName for Windows - setup" -ForegroundColor Green
 Say "Project folder: $Repo"
-Say 'Everything is built on this PC from your own game files; nothing is downloaded or uploaded.'
+Say 'Everything is built on this PC from your own game files; nothing is uploaded, and build tools are downloaded only if you ask for it.'
 Say "Setup log: $LogFile"
 Say ''
 Say 'The setup goes through these steps (finished ones are skipped when you run it again):'
@@ -431,29 +436,38 @@ What to do:
   4. Install (about 10 GB), then $(Again).
 If Visual Studio is installed already: Visual Studio Installer > Modify, and add the missing parts.
 "@
-if (-not (Test-Path $vswhere)) { Fail "Visual Studio was not found.`n$vsWhy" }
-$vs = @(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)[0]
-if (-not $vs) { Fail "Visual Studio is installed, but without the C++ tools.`n$vsWhy" }
-if (-not (Test-Path (Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-cl.exe'))) { Fail "clang-cl is missing in $vs (the component ""C++ Clang tools for Windows"").`n$vsWhy" }
-$cmDir = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake'
-if (-not (Test-Path (Join-Path $cmDir 'CMake\bin\cmake.exe')) -or -not (Test-Path (Join-Path $cmDir 'Ninja\ninja.exe'))) {
-    Fail "CMake / Ninja are missing in $vs (the component ""C++ CMake tools for Windows"").`n$vsWhy"
-}
-Say "Visual Studio: $vs (clang-cl, CMake and Ninja present)"
 # the Vulkan SDK: headers, the loader's import library and glslangValidator (CMakeLists.txt; tools\build.ps1 takes
 # VULKAN_SDK from the machine environment when this process started before the SDK was installed)
-$sdk = @($env:VULKAN_SDK, [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'User'), [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine')) |
-    Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Include\vulkan\vulkan.h')) } | Select-Object -First 1
 $sdkWhy = @"
 What to do: install the Vulkan SDK (1.3 or newer, free) from https://vulkan.lunarg.com/sdk/home#windows
 (the "SDK Installer" for Windows; the default components are enough), then $(Again).
 "@
-if (-not $sdk) { Fail "the Vulkan SDK was not found (VULKAN_SDK is not set, or has no Include\vulkan\vulkan.h).`n$sdkWhy" }
-foreach ($f in 'Lib\vulkan-1.lib', 'Bin\glslangValidator.exe') {
-    if (-not (Test-Path -LiteralPath (Join-Path $sdk $f))) { Fail "the Vulkan SDK in $sdk is incomplete: $f is missing.`n$sdkWhy" }
+# each returns the reason the tool cannot be used, '' when it is there
+function Check-Vs {
+    if (-not (Test-Path $vswhere)) { return "Visual Studio was not found.`n$vsWhy" }
+    $script:vs = @(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)[0]
+    if (-not $vs) { return "Visual Studio is installed, but without the C++ tools.`n$vsWhy" }
+    if (-not (Test-Path (Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-cl.exe'))) { return "clang-cl is missing in $vs (the component ""C++ Clang tools for Windows"").`n$vsWhy" }
+    $cmDir = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake'
+    if (-not (Test-Path (Join-Path $cmDir 'CMake\bin\cmake.exe')) -or -not (Test-Path (Join-Path $cmDir 'Ninja\ninja.exe'))) {
+        return "CMake / Ninja are missing in $vs (the component ""C++ CMake tools for Windows"").`n$vsWhy"
+    }
+    return ''
 }
+function Check-Sdk {
+    $script:sdk = @($env:VULKAN_SDK, [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'User'), [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine')) |
+        Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Include\vulkan\vulkan.h')) } | Select-Object -First 1
+    if (-not $sdk) { return "the Vulkan SDK was not found (VULKAN_SDK is not set, or has no Include\vulkan\vulkan.h).`n$sdkWhy" }
+    foreach ($f in 'Lib\vulkan-1.lib', 'Bin\glslangValidator.exe') {
+        if (-not (Test-Path -LiteralPath (Join-Path $sdk $f))) { return "the Vulkan SDK in $sdk is incomplete: $f is missing.`n$sdkWhy" }
+    }
+    return ''
+}
+Require-BuildTools ([ordered]@{ vs = { Check-Vs }; vulkan = { Check-Sdk } })
+Say "Visual Studio: $vs (clang-cl, CMake and Ninja present)"
 $env:VULKAN_SDK = $sdk
 Say "Vulkan SDK: $sdk"
+if ($ToolsOnly) { Say 'The build tools are ready.'; Mark 'DONE'; try { Stop-Transcript | Out-Null } catch {}; exit 0 }
 # (vcvars, which tools\build.ps1 enters, calls vswhere by name)
 $env:PATH = (Split-Path -Parent $vswhere) + ';' + $env:PATH
 $recomp = Join-Path $BuildDir 'wrc_recomp.exe'

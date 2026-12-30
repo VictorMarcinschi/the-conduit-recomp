@@ -3,7 +3,7 @@ The Conduit for Windows - installation
 
 A native Windows build of The Conduit (Wii, 2009), made by statically recompiling the game's own code. You build
 it on your PC from your own copy of the game. This package contains no part of the game: no game files, no keys
-and nothing made from them. It never decrypts anything and downloads or uploads nothing. Keep it that way: never
+and nothing made from them. It never decrypts anything and uploads nothing; it downloads build tools only if you ask it to. Keep it that way: never
 share your game files, your build or your saves.
 
 
@@ -33,7 +33,10 @@ WHAT YOU NEED
      - about 5 GB of free disk space (game files 2.5 GB, the build 1.5 GB); up to 5 GB more for a moment when an
        archive holds a disc image.
 
-4. Build tools (the setup checks them and says what is missing):
+4. Build tools. The setup checks them and can download and install what is missing: tick the options on
+   RecompLauncher's setup screen, press "Accept and install" in TheConduit.exe, or answer y in setup.cmd. That accepts
+   the Microsoft Visual Studio license terms (https://visualstudio.microsoft.com/license-terms/) and the Vulkan SDK
+   license (https://vulkan.lunarg.com/license/). Windows asks for permission. Or install them by hand:
      - Visual Studio 2022 or newer (Community is free) with the workload "Desktop development with C++" and,
        under Individual components, "C++ Clang tools for Windows" and "C++ CMake tools for Windows",
      - the Vulkan SDK 1.3 or newer (free, https://vulkan.lunarg.com/sdk/home#windows; default components),
@@ -121,6 +124,7 @@ TROUBLESHOOTING
 - "the Vulkan SDK was not found": install it (see WHAT YOU NEED), then set up again (Set Up / setup.cmd).
 - "... do not match the disc": the copy is damaged, incomplete or modified; dump or extract it again. Only an
   unmodified disc works. Game files that were already set up are kept.
+- The tools' installation was cancelled in the set-up: Visual Studio's own installer may still be running; let it finish.
 - "reading a disc image needs DolphinTool.exe": see WHAT YOU NEED, 2.
 - The build runs out of memory: close other programs, or setup.cmd -Jobs 2.
 - The setup log is in gamedata\setup_<date>.log; the game's own log (with RecompLauncher) in recompdata\logs.

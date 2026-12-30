@@ -8,7 +8,7 @@
 //                                               4: could not be started). --set sets one of the game's switches for
 //                                               this run and wins over settings.ini. Also what a start by
 //                                               RecompLauncher does (it has menus of its own).
-//   TheConduit --prepare [--game=PATH] [--dolphintool=EXE] [--jobs=N]   set up without a window, progress on stdout (RecompLauncher's setup)
+//   TheConduit --prepare [--game=PATH] [--dolphintool=EXE] [--install=vs|vulkan|dolphin --accept-license=vs|vulkan]... [--jobs=N]   set up without a window, progress on stdout (RecompLauncher's setup)
 //   TheConduit --preview DIR [--size WxH]       every page as PNG, offscreen
 //   --user DIR                                  another user folder (settings, saves)
 #include <windows.h>
@@ -369,23 +369,31 @@ struct App {
   }
   bool have_disc() const { return exists(paths.disc + "/sys/main.dol") || exists(paths.disc + "/DATA/sys/main.dol"); }
   // the set-up page's buttons, the likely one first
-  enum SetupItem { kBuild, kPickFile, kPickFolder, kPickTool };
+  enum SetupItem { kBuild, kPickFile, kPickFolder, kPickTool, kGetDolphin, kInstallTools, kReadTerms, kCheckAgain };
   std::vector<SetupItem> setup_items() const {
     const bool failed = setup.state == Setup::kFailed;
-    if (failed && setup.needs_tool) return {kPickTool, kPickFile, kPickFolder};
+    if (failed && !setup.missing.empty()) return {kInstallTools, kReadTerms, kCheckAgain};
+    if (failed && setup.needs_tool) return {kGetDolphin, kPickTool, kPickFile, kPickFolder};
     if (!have_disc()) return {kPickFile, kPickFolder};
     if (failed) return {kBuild, kPickFile, kPickFolder};  // the files that are here may be the reason
     return {kBuild};
   }
   void setup_item(SetupItem i) {
     std::string p;
-    if (i == kBuild) setup.start(paths, "");
+    SetupArgs again = setup.args;  // the same with one more thing allowed or known
+    if (i == kBuild) setup.start(paths, {});
+    if (i == kCheckAgain) again.install.clear(), again.accept.clear(), setup.start(paths, again);
+    if (i == kGetDolphin) again.install = "dolphin", setup.start(paths, again);
+    if (i == kInstallTools) again.install = again.accept = setup.missing, setup.start(paths, again);  // the page names the terms
+    if (i == kReadTerms)
+      for (const auto& [id, url] : {std::pair{"vs", L"https://visualstudio.microsoft.com/license-terms/"}, std::pair{"vulkan", L"https://vulkan.lunarg.com/license/"}})
+        if (setup.missing.find(id) != std::string::npos) ShellExecuteW(hwnd, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
     if (i == kPickFile && pick_file(hwnd, "Your disc image of The Conduit, or an archive with it", "Disc images and archives",
-                                    "*.iso;*.wbfs;*.rvz;*.wia;*.gcz;*.ciso;*.zip;*.7z;*.rar", &p)) setup.start(paths, p);
-    if (i == kPickFolder && pick_folder(hwnd, "The extracted DATA partition of your disc (the folder with sys and files)", &p)) setup.start(paths, p);
+                                    "*.iso;*.wbfs;*.rvz;*.wia;*.gcz;*.ciso;*.zip;*.7z;*.rar", &p)) setup.start(paths, {p});
+    if (i == kPickFolder && pick_folder(hwnd, "The extracted DATA partition of your disc (the folder with sys and files)", &p)) setup.start(paths, {p});
     if (i == kPickTool && pick_file(hwnd, "DolphinTool.exe in your Dolphin folder", "DolphinTool", "DolphinTool.exe", &p)) {
-      const std::string game = setup.game;
-      setup.start(paths, game, p);
+      again.tool = p, again.install.clear();
+      setup.start(paths, again);
     }
   }
 
@@ -548,14 +556,23 @@ struct App {
       y += 18;
     };
     if (setup.state == Setup::kIdle || setup.state == Setup::kFailed) {
-      const bool failed = setup.state == Setup::kFailed;  // then the reason needs the room
+      const bool failed = setup.state == Setup::kFailed, tools = failed && !setup.missing.empty();  // then the reason needs the room
       if (!failed) para("This program contains nothing from the game. It turns your own copy into a Windows program, on this PC, once.", kText);
-      para("You need your own copy of the Wii game (Europe, RCJP8P, or USA, RCJE8P): a disc image (ISO, WBFS, RVZ), the folder of its "
-           "extracted data partition, or a ZIP, 7z or RAR with either. A disc image also needs Dolphin on this PC, which extracts it.", kText);
-      if (!failed) para("The set-up uses Visual Studio with C++, clang-cl and CMake, the Vulkan SDK and Python 3.12. It says what is missing.", kDim);
+      if (!tools) para("You need your own copy of the Wii game (Europe, RCJP8P, or USA, RCJE8P): a disc image (ISO, WBFS, RVZ), the folder of its "
+           "extracted data partition, or a ZIP, 7z or RAR with either. A disc image also needs Dolphin, which extracts it; the set-up can download it.", kText);
+      if (!failed) para("The set-up uses Visual Studio with C++, clang-cl and CMake, and the Vulkan SDK. If they are missing it offers to install them.", kDim);
       if (have_disc() && !failed) para("Your game files are here already; only the program has to be built.", kText);
-      if (failed) para(setup.text, kRed);
-      static const char* kLabels[] = {"Build the game", "Select disc image or archive", "Select extracted folder", "Select DolphinTool.exe"};
+      if (tools) {
+        const bool vs = setup.missing.find("vs") != std::string::npos, vk = setup.missing.find("vulkan") != std::string::npos;
+        para("Building the game needs programs that are not on this PC yet:", kText);
+        if (vs) para("Visual Studio Community with C++, from Microsoft: about 10 GB, free for personal use.", kText);
+        if (vk) para("The Vulkan SDK, from LunarG: about 300 MB to download, free.", kText);
+        para(std::string("\"Accept and install\" downloads and installs ") + (vs && vk ? "both" : "it") + ", and means that you accept the " +
+                 (vs ? "Microsoft Visual Studio license terms" : "") + (vs && vk ? " and the " : "") + (vk ? "Vulkan SDK license" : "") +
+                 ". Windows asks for permission. This can take half an hour or more.", kLight);
+      } else if (failed) para(setup.text, kRed);
+      static const char* kLabels[] = {"Build the game", "Select disc image or archive", "Select extracted folder", "Select DolphinTool.exe",
+                                      "Download Dolphin", "Accept and install", "Read the license terms", "I installed them: check again"};
       const auto items = setup_items();
       for (int i = 0; i < int(items.size()); ++i) {
         const bool f = i == sel;
@@ -595,7 +612,7 @@ struct App {
     ly = approach(ly, ty, 5, float(dt));
     if (capture && time > capture_until) capture = 0;
     if (setup.poll()) {
-      sel = page == Page::Setup ? 0 : sel;
+      if (page == Page::Setup) sel = setup.missing.empty() ? 0 : 1;  // (never waiting on "Accept and install")
       if (setup.state == Setup::kDone) say("The game is ready to play.", kLight), disc_icon();
     }
   }
@@ -819,6 +836,8 @@ int previews(App& app, const std::string& dir) {
                    "(https://dolphin-emu.org/download/): download Dolphin, unpack it, then choose its DolphinTool.exe.";
   app.setup.needs_tool = true;
   shot("setup_needs_dolphintool");
+  app.setup.missing = "vs,vulkan";
+  shot("setup_missing_tools");
   return bad ? 1 : 0;
 }
 
@@ -829,7 +848,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   using namespace fe;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   App app;
-  std::string preview, game, tool, jobs, extra, user;
+  std::string preview, extra, user;
+  SetupArgs setup_args;
   uint32_t pw = 1920, ph = 1080;
   bool prepare = false, play = false;
   int argc = 0;
@@ -839,9 +859,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     auto next = [&]() { return i + 1 < argc ? utf8(argv[++i]) : std::string(); };
     if (a == "--prepare") prepare = true;
     else if (a == "--play") play = true;
-    else if (a.rfind("--game=", 0) == 0) game = a.substr(7);
-    else if (a.rfind("--dolphintool=", 0) == 0) tool = a.substr(14);
-    else if (a.rfind("--jobs=", 0) == 0) jobs = a.substr(7);
+    else if (a.rfind("--game=", 0) == 0) setup_args.game = a.substr(7);
+    else if (a.rfind("--dolphintool=", 0) == 0) setup_args.tool = a.substr(14);
+    else if (a.rfind("--install=", 0) == 0) setup_args.install += (setup_args.install.empty() ? "" : ",") + a.substr(10);
+    else if (a.rfind("--accept-license=", 0) == 0) setup_args.accept += (setup_args.accept.empty() ? "" : ",") + a.substr(17);
+    else if (a.rfind("--jobs=", 0) == 0) setup_args.jobs = a.substr(7);
     else if (a.rfind("--set=WRC_", 0) == 0) {
       const size_t eq = a.find('=', 6);
       if (eq != std::string::npos) SetEnvironmentVariableW(wide(a.substr(6, eq - 6)).c_str(), wide(a.substr(eq + 1)).c_str());
@@ -854,7 +876,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   }
   LocalFree(argv);
   app.paths = find_paths(user);
-  if (prepare) return run_prepare(app.paths, game, tool, jobs);
+  if (prepare) return run_prepare(app.paths, setup_args);
   if ((GetEnvironmentVariableW(L"RECOMPLAUNCHER", nullptr, 0) || GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", nullptr, 0)) && preview.empty()) play = true;  // it has its own menus
   if (play) {
     std::string err;

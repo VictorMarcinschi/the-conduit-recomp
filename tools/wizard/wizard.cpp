@@ -964,7 +964,7 @@ static INT_PTR CALLBACK welcome_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                      L"Wii disc, European (PAL) version " T_ID L" or USA version RCJE8P.\n\n"
                      L"This package contains no part of the game - no game files, no keys and nothing made from them. "
                      L"It never decrypts anything: a disc image is extracted by your own copy of Dolphin or "
-                     L"DolphinTool. Everything else is made here, and nothing is downloaded or uploaded.\n\n"
+                     L"DolphinTool. Everything else is made here, nothing is uploaded, and build tools are downloaded only if you ask for it.\n\n"
                      L"What happens:\n"
                      L"    \u2022  the wizard checks this PC and the programs the build needs;\n"
                      L"    \u2022  you choose your disc image, archive or extracted game files; the setup checks every file;\n"
@@ -1015,6 +1015,7 @@ static void prereq_fill(HWND h) {
     set_text(h, IDC_PRE_VS, g.vsAny ? L"Add the &Visual Studio parts..." : L"Get &Visual Studio...");
     EnableWindow(GetDlgItem(h, IDC_PRE_VS), vsMissing);
     EnableWindow(GetDlgItem(h, IDC_PRE_VULKAN), !g.checking && !g.vkSdkOk);
+    EnableWindow(GetDlgItem(h, IDC_PRE_INSTALL), vsMissing || (!g.checking && !g.vkSdkOk));
     EnableWindow(GetDlgItem(h, IDC_PRE_RECHECK), !g.checking);
     if (PropSheet_GetCurrentPageHwnd(g.sheet) == h)
         wiz_buttons(PSWIZB_BACK | (g.checking || checks_blocking() ? 0 : PSWIZB_NEXT));
@@ -1112,6 +1113,37 @@ static void launch_vs_installer(HWND h) {
                     L"Add the Visual Studio parts", MB_OKCANCEL | MB_ICONINFORMATION) == IDOK)
         ShellExecuteW(h, L"open", inst.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
 }
+// the engine's installer (tools\installer\buildtools.ps1) in a console window that shows what it does; the page checks
+// again when that closes
+static void install_missing(HWND h) {
+    const bool vs = !g.vsVc || !g.vsClang || !g.vsCmake || !g.sdk, vk = !g.vkSdkOk;
+    if (!vs && !vk) return;
+    wstring list, terms;
+    if (vs) list += L"  \u2022  Visual Studio Community with the C++ tools, from Microsoft (about 10 GB), or the parts yours lacks\n",
+            terms += L"  \u2022  Microsoft Visual Studio license terms: https://visualstudio.microsoft.com/license-terms/\n";
+    if (vk) list += L"  \u2022  the Vulkan SDK, from LunarG (about 300 MB to download)\n",
+            terms += L"  \u2022  Vulkan SDK license: https://vulkan.lunarg.com/license/\n";
+    if (MessageBoxW(h, (L"This downloads and installs:\n\n" + list + L"\nBy choosing Yes you accept:\n\n" + terms +
+                        L"\nWindows asks for permission. It can take half an hour or more. Install now?").c_str(),
+                    L"Install what is missing", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
+        return;
+    const wstring tools = vs && vk ? L"vs,vulkan" : vs ? L"vs" : L"vulkan";
+    wstring cmd = L"cmd.exe /d /s /c \"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + join(g.root, L"tools\\installer\\setup.ps1") +
+                  L"\" -ToolsOnly -NonInteractive -InstallTools " + tools + L" -AcceptLicenses " + tools + L" || pause\"";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, g.root.c_str(), &si, &pi)) {
+        MessageBoxW(h, L"Windows PowerShell could not be started.", L"Install what is missing", MB_ICONERROR);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    EnableWindow(GetDlgItem(h, IDC_PRE_INSTALL), FALSE);
+    std::thread([h, p = pi.hProcess] {
+        WaitForSingleObject(p, INFINITE);
+        CloseHandle(p);
+        PostMessageW(h, WM_COMMAND, IDC_PRE_RECHECK, 0);
+    }).detach();
+}
 static void get_vulkan_sdk(HWND h) {
     if (MessageBoxW(h,
                     L"This opens the Vulkan SDK download page of LunarG in your web browser.\n\n"
@@ -1152,6 +1184,7 @@ static INT_PTR CALLBACK prereq_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_COMMAND:
             switch (LOWORD(w)) {
                 case IDC_PRE_RECHECK: prereq_start(h); return TRUE;
+                case IDC_PRE_INSTALL: install_missing(h); return TRUE;
                 case IDC_PRE_VS: launch_vs_installer(h); return TRUE;
                 case IDC_PRE_VULKAN: get_vulkan_sdk(h); return TRUE;
             }

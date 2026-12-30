@@ -11,7 +11,9 @@ holds no game code: it writes `settings.ini` and starts `build\release\conduit.e
   action is reported.
 - **Set Up:** runs `tools\installer\setup.ps1 -Launcher` on the chosen disc image, archive or extracted folder,
   with progress. When `gamedata\extracted` already holds the game, it only builds. After a stop every choice is offered
-  again, and "Select DolphinTool.exe" when that was missing (docs/PACKAGING.md "Disc images and archives").
+  again, and "Download Dolphin" / "Select DolphinTool.exe" when that was missing (docs/PACKAGING.md "Disc images and archives").
+  Missing build tools: a page that names them and their licences, with "Accept and install" (docs/PACKAGING.md
+  "Installing the build tools").
 
 ## settings.ini
 
@@ -27,7 +29,7 @@ stay. Bindings become `WRC_KEYS` / `WRC_PAD`.
 |---|---|
 | (nothing) | the menu |
 | `--play`, `--set=WRC_X=v`, or any option of the game | straight into the game; its exit code. 3: not built yet, 4: could not be started |
-| `--prepare [--game=PATH] [--dolphintool=EXE] [--jobs=N]` | the set-up without a window (RecompLauncher) |
+| `--prepare [--game=PATH] [--dolphintool=EXE] [--install=TOOL --accept-license=TOOL]... [--jobs=N]` | the set-up without a window (RecompLauncher) |
 | `--preview DIR [--size WxH]` | every page as PNG, offscreen |
 | `--user DIR` | another user folder |
 

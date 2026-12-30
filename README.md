@@ -93,14 +93,16 @@ ambient occlusion on (`WRC_RT_AO=1`).*
   Ray-traced effects need a GPU with Vulkan ray queries (`VK_KHR_ray_query`).
 - **Build tools:** Visual Studio 2022 or newer with the C++ workload and its clang-cl / CMake /
   Ninja components, the [Vulkan SDK](https://vulkan.lunarg.com/) 1.3 or newer (for the headers,
-  loader and `glslangValidator`), and Python 3.12.
+  loader and `glslangValidator`). The set-up can download and install both, and Dolphin, once you accept
+  their licence terms. Python 3.12 is only for the developer tools.
 
 ## Installing a release
 
 Each [release](https://github.com/VictorMarcinschi/the-conduit-recomp/releases) is a portable zip,
 `TheConduitRecomp-<version>-Windows-x64.zip`, with no game data and no installer: unpack it into a
 folder of its own. The game is then built on your PC from your own disc image or extracted DATA partition (the
-build tools in [What you need](#what-you-need) must be installed first; 5 to 15 minutes):
+build tools in [What you need](#what-you-need) are installed first if they are missing and you allow it; the
+build then takes 5 to 15 minutes):
 
 - **With [RecompLauncher](https://recomplauncher.com):** add the game, choose your disc image, archive
   or extracted folder when it asks and press Set Up (it runs `TheConduit.exe --prepare`, from `recomplauncher.json`).
