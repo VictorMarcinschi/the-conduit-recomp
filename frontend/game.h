@@ -17,12 +17,15 @@ bool exists(const std::string& path);
 struct Paths {
   std::string root;  // the program's folder
   std::string game;  // the built game program
-  std::string disc;  // the extracted game files
+  std::string disc;  // gamedata\extracted; the game itself is in disc_folder()
   std::string user;  // settings, saves
   std::string logs;  // game.log of the last five runs
 };
 Paths find_paths(const std::string& user);
-bool game_ready(const Paths& p);
+// The folder with sys and files, looked for where setup.ps1 (Find-GameRoot) accepts it; empty: no game files yet.
+std::string disc_folder(const Paths& p);
+std::string not_ready_reason(const Paths& p);  // what is missing to play, a sentence for the player; empty: ready
+inline bool game_ready(const Paths& p) { return not_ready_reason(p).empty(); }
 
 struct Launch {
   HANDLE process = nullptr;

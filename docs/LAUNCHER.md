@@ -14,6 +14,9 @@ holds no game code: it writes `settings.ini` and starts `build\release\conduit.e
   again, and "Download Dolphin" / "Select DolphinTool.exe" when that was missing (docs/PACKAGING.md "Disc images and archives").
   Missing build tools: a page that names them and their licences, with "Accept and install" (docs/PACKAGING.md
   "Installing the build tools").
+  It says "ready" only when Play will appear: `conduit.exe` and the game files are both there, else it names what is
+  missing (`not_ready_reason`). The game files are looked for where setup.ps1's `Find-GameRoot` accepts them:
+  `gamedata\extracted`, its `DATA`, or any one folder below it (keep the two in step).
 
 ## settings.ini
 

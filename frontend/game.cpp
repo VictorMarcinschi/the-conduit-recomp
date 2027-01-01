@@ -62,17 +62,39 @@ Paths find_paths(const std::string& user) {
   p.root = utf8(dir.wstring());
   p.game = p.root + "\\build\\release\\conduit.exe";
   p.disc = p.root + "\\gamedata\\extracted";
-  if (!exists(p.disc + "\\sys\\main.dol") && !exists(p.disc + "\\DATA\\sys\\main.dol")) {  // setup.cmd -InPlace: elsewhere
-    const DWORD m = GetPrivateProfileStringW(L"items", L"game_external", L"", b, 32768, wide(p.root + "\\gamedata\\install_manifest.ini").c_str());
-    if (m && b[1] == L':') p.disc = utf8(std::wstring(b, m));
-  }
   const std::string data = env(L"RECOMPLAUNCHER_DATA");
   p.user = !user.empty() ? user : !data.empty() ? data + "\\user" : p.root + "\\userdata";
   p.logs = !data.empty() ? data + "\\logs" : p.user + "\\logs";
   return p;
 }
 
-bool game_ready(const Paths& p) { return exists(p.game) && (exists(p.disc + "\\sys\\main.dol") || exists(p.disc + "\\DATA\\sys\\main.dol")); }
+namespace {
+// like setup.ps1's Find-GameRoot: the folder itself, DATA below it, or any one folder below it
+std::string game_root(const std::string& dir) {
+  for (const std::string& d : {dir, dir + "\\DATA"})
+    if (exists(d + "\\sys\\main.dol")) return d;
+  std::error_code ec;
+  for (fs::directory_iterator it(fs::path(wide(dir)), ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string d = utf8(it->path().wstring());
+    if (exists(d + "\\sys\\main.dol")) return d;
+  }
+  return {};
+}
+}  // namespace
+
+std::string disc_folder(const Paths& p) {
+  const std::string d = game_root(p.disc);
+  if (!d.empty()) return d;
+  wchar_t b[32768];  // setup.cmd -InPlace: elsewhere
+  const DWORD m = GetPrivateProfileStringW(L"items", L"game_external", L"", b, 32768, wide(p.root + "\\gamedata\\install_manifest.ini").c_str());
+  return m && b[1] == L':' ? game_root(utf8(std::wstring(b, m))) : std::string();
+}
+
+std::string not_ready_reason(const Paths& p) {
+  if (!exists(p.game)) return "The game program is missing: " + p.game + ". If your antivirus removed it, restore it there, then set up again.";
+  if (disc_folder(p).empty()) return "The game files are missing: there is no sys\\main.dol in " + p.disc + ". Choose your copy of the game again.";
+  return {};
+}
 
 bool launch_game(const Paths& p, const std::string& extra, Launch* out, std::string* err) {
   std::error_code ec;
@@ -83,7 +105,7 @@ bool launch_game(const Paths& p, const std::string& extra, Launch* out, std::str
     if (fs::exists(from, ec)) fs::rename(from, logs / (L"game." + std::to_wstring(i) + L".log"), ec);
   }
   out->log = utf8((logs / L"game.log").wstring());
-  std::wstring cmd = quote(p.game) + L" --gamedata " + quote(p.disc) + L" --user " + quote(p.user) + L" --log " + quote(out->log) + wide(extra);
+  std::wstring cmd = quote(p.game) + L" --gamedata " + quote(disc_folder(p)) + L" --user " + quote(p.user) + L" --log " + quote(out->log) + wide(extra);
   STARTUPINFOW si{sizeof si};
   PROCESS_INFORMATION pi{};
   if (!CreateProcessW(wide(p.game).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, wide(p.root).c_str(), &si, &pi)) {

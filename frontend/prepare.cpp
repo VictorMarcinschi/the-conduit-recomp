@@ -48,6 +48,12 @@ int run_prepare(const Paths& p, const SetupArgs& args) {
   GetExitCodeProcess(process, &code);
   CloseHandle(process);
   CloseHandle(job);
+  if (const std::string why = code ? std::string() : not_ready_reason(p); !why.empty()) {  // starting it would only say "not built"
+    const std::string m = "SETUP STOPPED: " + why + "\n";
+    DWORD n;
+    WriteFile(out, m.data(), DWORD(m.size()), &n, nullptr);
+    code = 1;
+  }
   if (own) CloseHandle(own);
   return int(code);
 }

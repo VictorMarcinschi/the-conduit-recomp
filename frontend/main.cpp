@@ -367,7 +367,7 @@ struct App {
     game_running = false;
     if (code) say("The game stopped: " + exit_reason(running, code), kRed, 20);
   }
-  bool have_disc() const { return exists(paths.disc + "/sys/main.dol") || exists(paths.disc + "/DATA/sys/main.dol"); }
+  bool have_disc() const { return !disc_folder(paths).empty(); }
   // the set-up page's buttons, the likely one first
   enum SetupItem { kBuild, kPickFile, kPickFolder, kPickTool, kGetDolphin, kInstallTools, kReadTerms, kCheckAgain };
   std::vector<SetupItem> setup_items() const {
@@ -612,6 +612,8 @@ struct App {
     ly = approach(ly, ty, 5, float(dt));
     if (capture && time > capture_until) capture = 0;
     if (setup.poll()) {
+      if (setup.state == Setup::kDone)  // "ready" only when the menu will say Play
+        if (const std::string why = not_ready_reason(paths); !why.empty()) setup.state = Setup::kFailed, setup.text = why;
       if (page == Page::Setup) sel = setup.missing.empty() ? 0 : 1;  // (never waiting on "Accept and install")
       if (setup.state == Setup::kDone) say("The game is ready to play.", kLight), disc_icon();
     }
