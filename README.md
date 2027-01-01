@@ -43,7 +43,8 @@ ambient occlusion on (`WRC_RT_AO=1`).*
 - **Keyboard and mouse,** shooter-style: the crosshair stays centred and the mouse turns the view
   1:1, WASD moves, the game's own actions are on PC keys. The game's menus keep the pointer, which
   follows the mouse. Bindings: [docs/INPUT.md](docs/INPUT.md).
-- **Xbox and PlayStation controllers,** with the right stick as the pointer. Keys and buttons can be rebound.
+- **Xbox and PlayStation controllers,** played like a twin-stick shooter: the crosshair stays centred and the right
+  stick turns the view, with its own speed, response and invert settings. Keys and buttons can be rebound.
 - **Button pictures of what you hold:** the game's hints show keys, Xbox or PlayStation buttons instead of the
   Wii Remote's (`WRC_PROMPTS=0` turns it off), and **F1** shows a map of all controls
   ([docs/PROMPTS.md](docs/PROMPTS.md)).
@@ -216,8 +217,11 @@ build\release\conduit.exe
 | `WRC_PRESENT=gdi\|vulkan` | Presentation path (Vulkan swapchain by default when scaled) |
 | `WRC_RT_AO`, `WRC_RT_GI`, `WRC_RT_SHADOWS` `=0\|1` | Ray-traced AO / bounce light / local-light shadows, off by default (F6 / F7 / F8 toggle them in a run started with them; bounce light needs AO) |
 | `WRC_RT_REFL=1` | Ray-traced reflections (experimental, off by default; F9 toggles, F5 shows what reflects). `WRC_MATERIALS=<file>` overrides materials per texture hash |
-| `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of direct mouse aim |
+| `WRC_DIRECT_AIM=0` | Use the Wii pointer model for aiming instead of a centred crosshair (mouse and right stick) |
 | `WRC_MOUSE_SENS=x` | Mouse sensitivity |
+| `WRC_STICK_SPEED=x` | Right stick: degrees per second at full tilt (default 80) |
+| `WRC_STICK_CURVE=1` | Right stick: slow near the centre, for fine aiming (default off) |
+| `WRC_STICK_INVERT=1` | Right stick: up looks down (default off) |
 | `WRC_PROMPTS=0\|1` | Pictures of your keys or controller buttons in the game's hints (default on in a window) |
 | `WRC_PROMPTS_DEVICE=keyboard\|xbox\|playstation` | Whose pictures (default: the device used last) |
 | `WRC_AIM_ZOOM_SCALE=0` | Same turn per mouse count when zoomed in (default: scaled down with the view) |

@@ -164,7 +164,10 @@ default for runs with real input devices. Headless runs keep the pointer model u
 
 - `WRC_MOUSE_SENS=<factor>` scales it; the base is `WRC_AIM_DEG` = 0.04 degrees per mouse count
   (about Source sensitivity 1.8). `WRC_AIM_MAX_PITCH` (default 75) limits looking up / down.
-  The right stick turns at up to 80 degrees/s (yaw) and 48 degrees/s (pitch) in this mode.
+- **Right stick** (`stick_turn`): `WRC_STICK_SPEED` degrees/s sideways at full tilt (default 80), 0.6 of that up and
+  down; `WRC_MOUSE_SENS` no longer changes it. `WRC_STICK_CURVE=1` (Smooth): a round dead zone, then the square of the tilt,
+  from 0; the default (Even) starts at a quarter of the speed when the stick leaves its dead zone. `WRC_STICK_INVERT=1`.
+  The defaults turn as before until a controller has been tried live (docs/LIVE_TESTS.md). Scaled with the zoom like the mouse.
 - **Zoom** (2026-12-24, player report "zoom aiming is too fast"): the turn per count (mouse and
   stick) is scaled by tan(fov / 2) against the unzoomed view, so a mouse move covers the same
   distance on the screen at every zoom. The view angle is a float in the camera object (+ 0x11C,
@@ -223,6 +226,7 @@ since input start (wall clock):
   bindings in force (the way a player's input goes; `a`, `z`, ... above are the remote's buttons).
 - `T1-T2:sx=v` / `sy=v` Nunchuk stick (-1..1), `px=v` / `py=v` pointer (0..1).
 - `T1-T2:mx=v` / `my=v` mouse motion in counts per 10 ms poll (direct aim tests).
+- `T1-T2:rx=v` / `ry=v` the controller's right stick as read (-1..1, up and right positive; direct aim, headless).
 
 Pointer positions in the script and from the mouse are **screen** positions (0..1 of the
 picture). The input layer inverts how the game turns the remote's IR view into its cursor,

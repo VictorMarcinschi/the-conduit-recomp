@@ -403,3 +403,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2027-01-01: **Release v0.3.1** published. Issue 5 still not reproduced (v0.3.0 with a real WBFS ends with Play); best lead: run from a temporary folder that was deleted.
   After the release: the launcher warns there, and Set Up works in folders with `[ ]` in the name (`-LiteralPath`; escaped `file(GLOB)`). Not released.
 - 2027-01-02: **Release v0.3.2 prepared** (not published): `[ ]` in folder names, warning in a temporary folder.
+- 2027-01-02: **Release v0.3.2** published. **Right stick settings** (issue 7; docs/INPUT.md "Direct aim"): `WRC_STICK_SPEED` (degrees/s), `WRC_STICK_CURVE=1`, `WRC_STICK_INVERT=1`,
+  launcher and RecompLauncher settings; mouse sensitivity no longer changes the stick. Defaults as before (80, even) until tried live with a controller. Not released.

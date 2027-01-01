@@ -165,8 +165,8 @@
       ]
     },
     {
-      "id": "aim", "label": "Mouse Aim", "group": "Controls", "in": "args",
-      "help": "Direct: the crosshair stays in the centre and the mouse turns the view. Pointer: the Wii Remote's way.",
+      "id": "aim", "label": "Aiming", "group": "Controls", "in": "args",
+      "help": "Direct: the crosshair stays in the centre; the mouse or the right stick turns the view. Pointer: the Wii Remote's way.",
       "choices": [
         { "label": "Direct", "args": [] },
         { "label": "Pointer", "args": ["--set=WRC_DIRECT_AIM=0"] }
@@ -177,6 +177,29 @@
       "slider": { "key": "mouse_sensitivity", "min": 0.25, "max": 4, "step": 0.05, "format": "%.2f" },
       "args": ["--set=WRC_MOUSE_SENS={value}"],
       "defaults": { "mouse_sensitivity": "1.00" }
+    },
+    {
+      "id": "stick_speed", "label": "Stick Turning Speed", "group": "Controls", "in": "args",
+      "help": "Degrees per second with a controller's right stick pushed all the way, for Direct aiming. 180 is a half turn per second.",
+      "slider": { "key": "stick_speed", "min": 40, "max": 360, "step": 10, "format": "%.0f" },
+      "args": ["--set=WRC_STICK_SPEED={value}"],
+      "defaults": { "stick_speed": "80" }
+    },
+    {
+      "id": "stick_curve", "label": "Stick Response", "group": "Controls", "in": "args",
+      "help": "Smooth turns slowly while the right stick is near its centre, for fine aiming. Even follows the stick evenly.",
+      "choices": [
+        { "label": "Even", "args": [] },
+        { "label": "Smooth", "args": ["--set=WRC_STICK_CURVE=1"] }
+      ]
+    },
+    {
+      "id": "stick_invert", "label": "Invert Stick Up and Down", "group": "Controls", "in": "args",
+      "help": "On: pushing the right stick up looks down. For Direct aiming.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--set=WRC_STICK_INVERT=1"] }
+      ]
     },
     {
       "id": "defer", "label": "Frames in Flight", "group": "Advanced", "in": "args",

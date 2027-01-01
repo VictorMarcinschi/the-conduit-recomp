@@ -225,7 +225,7 @@ struct App {
     if (s.choices.empty()) {
       float f = std::clamp(std::strtof(v.c_str(), nullptr) + float(dir) * s.step, s.min, s.max);
       char b[32];
-      std::snprintf(b, sizeof b, "%.2f", f);
+      std::snprintf(b, sizeof b, s.step < 1 ? "%.2f" : "%.0f", f);
       v = b;
     } else {
       const int n = int(s.choices.size());

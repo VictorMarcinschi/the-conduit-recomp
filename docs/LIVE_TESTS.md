@@ -5,6 +5,12 @@ what to test, where, which switch, what result means what, status.
 
 ## Open
 
+- **Right stick aiming** (2027-01-02, GitHub issue 7, docs/INPUT.md "Direct aim"). A controller, any level. Settings > Controls:
+  Stick Turning Speed 180, Stick Response Smooth; compare with the defaults (80, Even). Check: turning, small corrections on a
+  distant enemy, the scope, Invert Stick Up and Down. Also target lock (LT) with the centred crosshair. Report: too slow / too
+  fast, jerky near the centre, the crosshair leaving the centre. Good: make 180 and Smooth the defaults. Status: open; no
+  controller has been tried live. Headless the rates are as set (runs stickdef, sticksm).
+
 - **Quit to Desktop** (2026-12-26, docs/INPUT.md "Quit to Desktop"). `build\release\TheConduit.exe`: Settings > Gameplay > Quit to
   Desktop in Main Menu = On, Play, load a profile, choose the last button of the main menu with the mouse. Check: the game and the
   launcher both close; the button sits well above the logo. Report: the launcher coming back, a button out of place.

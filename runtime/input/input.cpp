@@ -5,7 +5,8 @@
 // WRC_PAD_SCRIPT: comma-separated items, times in seconds since input start:
 //   "T:btn" press for 0.15 s, "T1-T2:btn" hold, "T1-T2:sx=-1" / "sy=1" nunchuk stick (-1..1),
 //   "T1-T2:px=0.3" / "py=0.6" pointer (0..1), "T1-T2:shake" / "ncshake" motion,
-//   "T1-T2:mx=4" / "my=-2" mouse motion in counts per 10 ms poll (direct aim tests).
+//   "T1-T2:mx=4" / "my=-2" mouse motion in counts per 10 ms poll (direct aim tests),
+//   "T1-T2:rx=0.5" / "ry=1" the controller's right stick as read (-1..1, up and right positive; direct aim, headless),
 //   Buttons: a b 1 2 plus minus home up down left right c z, e (the E key: A at a use prompt, else minus).
 //   "T:key=1" / "T:pad=LT": a key or controller button by its name in bindings.h, through the bindings in force.
 #include "input/input.h"
@@ -51,7 +52,7 @@ enum Virtual : uint32_t {  // virtual inputs beyond the core buttons
 struct ScriptItem {
   double t0, t1;
   uint32_t buttons = 0;  // core | virtual bits
-  int axis = -1;         // 0 sx, 1 sy, 2 px, 3 py, 4 mx, 5 my
+  int axis = -1;         // 0 sx, 1 sy, 2 px, 3 py, 4 mx, 5 my, 6 rx, 7 ry
   float value = 0;
   uint32_t key = 0, pad = 0;  // an input of bindings.h
 };
@@ -115,12 +116,28 @@ bool g_direct_aim = false;
 float g_aim_deg_per_count = 0.04f;  // x WRC_MOUSE_SENS
 float g_aim_cx = 0, g_aim_cy = 0;   // counts not yet applied
 float g_script_mx = 0, g_script_my = 0;  // pad script mx / my: counts per 10 ms, as a steady rate
-// Right stick in direct aim: counts per second, applied with each frame's real duration. The mouse
+// Right stick in direct aim: degrees per second, applied with each frame's real duration. The mouse
 // counts are taken straight from the window's raw input at frame time (direct_aim_apply): taking
 // them in the 100 Hz poll gave a 60 fps frame one or two polls' worth (10 or 20 ms) of motion, so
 // the turn speed alternated from frame to frame and the weapon's sway trembled (seen in a recording,
 // 2026-11-14).
 float g_aim_stick_x = 0, g_aim_stick_y = 0;
+float g_stick_speed = 80.0f;   // WRC_STICK_SPEED: degrees per second sideways at full tilt; 0.6 of it up and down
+bool g_stick_invert = false;   // WRC_STICK_INVERT=1: stick up looks down
+bool g_stick_smooth = false;   // WRC_STICK_CURVE=1: slow near the centre, see stick_turn
+// The raw right stick (-1..1, up positive) -> g_aim_stick_*. Even: proportional, each axis from its dead zone on, so it
+// starts at a quarter of the speed. Smooth: a round dead zone, then from 0 with the square of the tilt, same direction.
+void stick_turn(float rx, float ry) {
+  constexpr float kDead = 0.265f;  // XInput's recommended dead zone
+  float x = std::fabs(rx) < kDead ? 0.0f : rx, y = std::fabs(ry) < kDead ? 0.0f : ry;
+  if (g_stick_smooth) {
+    const float m = std::sqrt(rx * rx + ry * ry), t = std::clamp((m - kDead) / (1.0f - kDead), 0.0f, 1.0f);
+    const float k = m > 0 ? t * t / m : 0.0f;
+    x = rx * k, y = ry * k;
+  }
+  g_aim_stick_x = x * g_stick_speed;
+  g_aim_stick_y = y * g_stick_speed * (g_stick_invert ? 0.6f : -0.6f);  // positive looks down, as the mouse does
+}
 uint64_t g_aim_tick = 0;            // g_ticks when the native last took them
 
 std::atomic<int> g_last_device{kDeviceKeyboard};
@@ -160,7 +177,7 @@ void parse_script(const char* s) {
       std::string ax = what.substr(0, eq);
       if (ax == "key") it.key = key_code(what.substr(eq + 1));
       if (ax == "pad") it.pad = pad_code(what.substr(eq + 1));
-      it.axis = ax == "sx" ? 0 : ax == "sy" ? 1 : ax == "px" ? 2 : ax == "py" ? 3 : ax == "mx" ? 4 : ax == "my" ? 5 : -1;
+      it.axis = ax == "sx" ? 0 : ax == "sy" ? 1 : ax == "px" ? 2 : ax == "py" ? 3 : ax == "mx" ? 4 : ax == "my" ? 5 : ax == "rx" ? 6 : ax == "ry" ? 7 : -1;
       it.value = float(std::atof(what.c_str() + eq + 1));
     } else {
       it.buttons = button_bits(what);
@@ -610,9 +627,12 @@ void input_init(bool devices) {
   if (const char* m = std::getenv("WRC_DIRECT_AIM")) g_direct_aim = *m != '0';
   if (const char* m = std::getenv("WRC_AIM_DEG")) g_aim_deg_per_count = float(std::atof(m));
   g_aim_deg_per_count *= g_look_sens;
+  if (const char* m = std::getenv("WRC_STICK_SPEED"); m && std::atof(m) > 0) g_stick_speed = float(std::atof(m));
+  if (const char* m = std::getenv("WRC_STICK_INVERT")) g_stick_invert = *m == '1';
+  if (const char* m = std::getenv("WRC_STICK_CURVE")) g_stick_smooth = *m == '1';
   if (g_direct_aim)
-    log_write(LogLevel::Info, "input: direct aim on (WRC_DIRECT_AIM=0 off): %.3f degrees per mouse count, crosshair centred",
-              g_aim_deg_per_count);
+    log_write(LogLevel::Info, "input: direct aim on (WRC_DIRECT_AIM=0 off): %.3f degrees per mouse count, crosshair centred; right stick %.0f degrees/s, %s%s",
+              g_aim_deg_per_count, g_stick_speed, g_stick_smooth ? "smooth" : "even", g_stick_invert ? ", inverted" : "");
   if (g_mouselook)
     log_write(LogLevel::Info, "input: mouse look on (WRC_MOUSELOOK=0 off; F2 toggles capture, Esc pause releases / Esc resume captures), sensitivity %.2f",
               g_look_sens);
@@ -685,7 +705,7 @@ void input_poll(RemoteState& st) {
 
   // script
   double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_t0).count();
-  float smx = 0, smy = 0;
+  float smx = 0, smy = 0, srx = 0, sry = 0;
   for (const auto& it : g_script) {
     if (t < it.t0 || t >= it.t1) continue;
     b |= it.buttons;
@@ -695,9 +715,12 @@ void input_poll(RemoteState& st) {
     if (it.axis == 3) { py = it.value; have_ptr = true; }
     if (it.axis == 4) smx = it.value;
     if (it.axis == 5) smy = it.value;
+    if (it.axis == 6) srx = it.value;
+    if (it.axis == 7) sry = it.value;
   }
   g_script_mx = smx;
   g_script_my = smy;
+  if (!g_devices) stick_turn(srx, sry);
   // Direct aim: counts nobody takes (cutscene, death, a strat that does not read the pointer)
   // are dropped after 0.2 s instead of turning the view all at once later.
   if (g_ticks - g_aim_tick > 20) g_aim_cx = g_aim_cy = 0;
@@ -760,8 +783,7 @@ void input_poll(RemoteState& st) {
         g_dx = 0;
         g_dy = 0;
       }
-      g_aim_stick_x = stick_rx * 2000.0f;  // up to 80 degrees/s at 0.04 degrees per count
-      g_aim_stick_y = stick_ry * 1200.0f;
+      stick_turn(ps.rx, ps.ry);
       g_vx = g_vy = 0;
       g_ptr_x = g_ptr_y = 0.5f;
     } else if (play) {
@@ -936,8 +958,9 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
   g_aim_tick = g_ticks;
   // This frame's motion: all raw mouse counts since the last frame, the stick for the frame's
   // real duration, scripted counts.
-  g_aim_cx += float(g_dx.exchange(0)) + (g_aim_stick_x + g_script_mx * 100.0f) * dt;
-  g_aim_cy += float(g_dy.exchange(0)) + (g_aim_stick_y + g_script_my * 100.0f) * dt;
+  g_aim_cx += float(g_dx.exchange(0)) + g_script_mx * 100.0f * dt;
+  g_aim_cy += float(g_dy.exchange(0)) + g_script_my * 100.0f * dt;
+  const float stick_x = g_aim_stick_x * dt, stick_y = g_aim_stick_y * dt;  // degrees
   const float fov = camera_fov(c);
   static const bool aim_log = std::getenv("WRC_AIM_LOG") != nullptr;  // dev: turn, view angle, drift
   if (aim_log) {
@@ -946,8 +969,8 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
     static int n = 0;
     const float y = std::bit_cast<float>(rd32(c, strat + sym::StratBodyYaw));
     if (++n <= 2000 || fov != last_fov || n % 30 == 0)
-      log_write(LogLevel::Info, "aim: dt %.2f ms, dx %.2f dy %.2f counts, fov %.4f, yaw %.2f drift %.3f", dt * 1000.0f, g_aim_cx,
-                g_aim_cy, fov, y, y - g_aim_yaw_written);
+      log_write(LogLevel::Info, "aim: dt %.2f ms, dx %.2f dy %.2f counts, fov %.4f, yaw %.2f drift %.3f pitch %.2f", dt * 1000.0f, g_aim_cx,
+                g_aim_cy, fov, y, y - g_aim_yaw_written, g_aim_pitch);
     last_fov = fov;
   }
   if (strat != g_aim_strat) {  // a new player strat (level start, respawn): level view
@@ -956,8 +979,8 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
     g_aim_pitch = 0;
   }
   constexpr float kUnitsPerDeg = 4096.0f / 360.0f;
-  const float k = g_aim_deg_per_count * kUnitsPerDeg * zoom_scale(fov);
-  float yaw = std::bit_cast<float>(rd32(c, strat + sym::StratBodyYaw)) + g_aim_cx * k;  // mouse right = yaw up
+  const float zoom = kUnitsPerDeg * zoom_scale(fov);
+  float yaw = std::bit_cast<float>(rd32(c, strat + sym::StratBodyYaw)) + (g_aim_cx * g_aim_deg_per_count + stick_x) * zoom;  // mouse right = yaw up
   if (const float o = g_yaw_override.load(); !std::isnan(o)) yaw = o;  // dev aim helper
   yaw = std::fmod(yaw, 4096.0f);
   if (yaw < 0) yaw += 4096.0f;
@@ -967,7 +990,7 @@ bool direct_aim_apply(CPU& c, uint32_t strat) {
     const char* e = std::getenv("WRC_AIM_MAX_PITCH");
     return (e ? float(std::atof(e)) : 75.0f) * kUnitsPerDeg;
   }();
-  g_aim_pitch = std::fmax(-max_pitch, std::fmin(max_pitch, g_aim_pitch - g_aim_cy * k));  // mouse down = look down
+  g_aim_pitch = std::fmax(-max_pitch, std::fmin(max_pitch, g_aim_pitch - (g_aim_cy * g_aim_deg_per_count + stick_y) * zoom));  // mouse down = look down
   write_pitch(c, strat);
   g_aim_cx = g_aim_cy = 0;
   return true;

@@ -42,13 +42,21 @@ const std::vector<Setting>& table() {
       {"controls", "prompts_device", "WRC_PROMPTS_DEVICE", "Pictures For", "With My Controls: Automatic follows whatever you used last.", "auto",
        {{"auto", "Automatic", ""}, {"keyboard", "Keyboard and Mouse", "keyboard"}, {"xbox", "Xbox", "xbox"},
         {"playstation", "PlayStation", "playstation"}}},
-      {"controls", "mouse_aim", "WRC_DIRECT_AIM", "Mouse Aim",
-       "Direct: the crosshair stays in the centre and the mouse turns the view. Pointer: the Wii Remote's way.", "1",
+      {"controls", "mouse_aim", "WRC_DIRECT_AIM", "Aiming",
+       "Direct: the crosshair stays in the centre; the mouse or the right stick turns the view. Pointer: the Wii Remote's way.", "1",
        {{"1", "Direct", "1"}, {"0", "Pointer", "0"}}},
       {"controls", "mouse_sensitivity", "WRC_MOUSE_SENS", "Mouse Sensitivity", "How far the view turns with the mouse.", "1.00", {}, 0.25f,
        4.0f, 0.05f},
+      {"controls", "stick_speed", "WRC_STICK_SPEED", "Stick Turning Speed",
+       "Degrees per second with a controller's right stick pushed all the way, for Direct aiming. 180 is a half turn per second.", "80", {},
+       40.0f, 360.0f, 10.0f},
+      {"controls", "stick_curve", "WRC_STICK_CURVE", "Stick Response",
+       "Smooth turns slowly while the right stick is near its centre, for fine aiming. Even follows the stick evenly.", "0",
+       {{"0", "Even", ""}, {"1", "Smooth", "1"}}},
+      {"controls", "stick_invert", "WRC_STICK_INVERT", "Invert Stick Up and Down", "On: pushing the right stick up looks down. For Direct aiming.", "0",
+       {{"1", "On", "1"}, {"0", "Off", ""}}},
       {"controls", "zoom_scale", "WRC_AIM_ZOOM_SCALE", "Slower When Zoomed",
-       "Through a scope the mouse covers the same distance on the screen. Off turns by the same angle at every zoom.", "1", kOnOff},
+       "Through a scope the mouse and the stick cover the same distance on the screen. Off turns by the same angle at every zoom.", "1", kOnOff},
       {"sound", "mute", "WRC_MUTE", "Sound", "Off closes the sound device altogether.", "0", {{"0", "On", ""}, {"1", "Off", "1"}}},
       {"advanced", "frames_in_flight", "WRC_FRAME_DEFER", "Frames in Flight",
        "The game builds the next frame while the graphics card finishes the last one. Off is the Wii's timing.", "1", kOnOff},
@@ -144,7 +152,7 @@ std::vector<std::pair<std::string, std::string>> to_env(const Values& v, std::ve
         f = std::strtof(s.def, nullptr);
       }
       char b[32];
-      std::snprintf(b, sizeof b, "%.2f", f);
+      std::snprintf(b, sizeof b, s.step < 1 ? "%.2f" : "%.0f", f);
       env.emplace_back(s.env, b);
       continue;
     }
@@ -212,6 +220,11 @@ int selftest(const std::string& dir) {
   check(notes.empty() && get("WRC_RES_SCALE") == "4k" && get("WRC_FPS") == "30" && get("WRC_MOUSE_SENS") == "1.50" &&
             get("WRC_KEYS") == "melee=V|Mouse4" && get("WRC_MUTE") == "-" && get("WRC_FULLSCREEN") == "1",
         "values become variables, defaults fill the rest");
+  check(get("WRC_STICK_SPEED") == "80" && get("WRC_STICK_CURVE") == "-" && get("WRC_STICK_INVERT") == "-", "stick defaults");
+  v["controls"]["stick_speed"] = "180";
+  v["controls"]["stick_curve"] = v["controls"]["stick_invert"] = "1";
+  env = to_env(v, &notes);
+  check(notes.empty() && get("WRC_STICK_SPEED") == "180" && get("WRC_STICK_CURVE") == "1" && get("WRC_STICK_INVERT") == "1", "stick settings");
   v["video"]["fps"] = "9000";
   v["controls"]["mouse_sensitivity"] = "fast";
   env = to_env(v, &notes);
