@@ -402,3 +402,4 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2027-01-01: **Release v0.3.1 prepared** (not published): faster game thread, tuned guest code, launcher "ready" fix.
 - 2027-01-01: **Release v0.3.1** published. Issue 5 still not reproduced (v0.3.0 with a real WBFS ends with Play); best lead: run from a temporary folder that was deleted.
   After the release: the launcher warns there, and Set Up works in folders with `[ ]` in the name (`-LiteralPath`; escaped `file(GLOB)`). Not released.
+- 2027-01-02: **Release v0.3.2 prepared** (not published): `[ ]` in folder names, warning in a temporary folder.
