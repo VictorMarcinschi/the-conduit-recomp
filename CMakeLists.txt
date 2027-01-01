@@ -113,6 +113,7 @@ add_library(wrc_runtime STATIC
   runtime/os/report.cpp
   runtime/os/hle_os.cpp
   runtime/os/corpses.cpp
+  runtime/cpu/native_fns.cpp
   runtime/os/frame_rate.cpp
   runtime/os/quit_menu.cpp
   runtime/ios/ipc.cpp
@@ -140,7 +141,7 @@ add_library(wrc_runtime STATIC
 target_include_directories(wrc_runtime PUBLIC runtime)
 # Hot paths are optimised in every configuration (Debug otherwise spent 25 ms per frame
 # converting the EFB copy to YUYV, run perf1): renderer, GX parser, presenting, PNG.
-set(WRC_HOT_SOURCES runtime/cpu/cpu_helpers.cpp runtime/cpu/dispatch.cpp runtime/cpu/system.cpp
+set(WRC_HOT_SOURCES runtime/cpu/cpu_helpers.cpp runtime/cpu/native_fns.cpp runtime/cpu/dispatch.cpp runtime/cpu/system.cpp
     runtime/hw/timebase.cpp runtime/os/interrupts.cpp runtime/os/threads.cpp
     runtime/audio/ax_hle.cpp runtime/gx/gx_core.cpp runtime/gx/present.cpp runtime/gx/command_processor.cpp
     runtime/core/png.cpp ${WRC_GPU_SOURCES})

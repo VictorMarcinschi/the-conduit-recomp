@@ -18,7 +18,7 @@ void safe_point(CPU& c) {
 
 // ---- hardware registers ----------------------------------------------------------------------
 namespace hw {
-void (*g_gather_write)(CPU& c, uint32_t off, uint32_t size, uint32_t v) = nullptr;
+void (*g_gather_burst)(const uint8_t* bytes) = nullptr;
 namespace {
 std::vector<MmioBlock> g_blocks;
 // Which block answers a register, per word of the three 64 KB areas in use (0xCC00, 0xCD00, 0xCD80):
@@ -66,12 +66,19 @@ uint32_t mmio_read(CPU& c, uint32_t ea, uint32_t size) {
 }
 void mmio_write(CPU& c, uint32_t ea, uint32_t size, uint32_t v) {
   // The write-gather pipe takes nearly all register writes (every GX command and vertex).
-  if (ea - 0xCC008000u < 8 && hw::g_gather_write) [[likely]]
-    return hw::g_gather_write(c, ea - 0xCC008000u, size, v);
+  if (is_gather(ea)) [[likely]]
+    return gather_put(size, v);
   if (const hw::MmioBlock* b = hw::find(ea)) return b->write(c, ea - b->base, size, v);
   unhandled_mmio(c, "write", ea, size, v);
 }
 }  // namespace
+
+GatherPipe g_gather;
+void gather_flush() {
+  if (hw::g_gather_burst) hw::g_gather_burst(g_gather.bytes);
+  std::memcpy(g_gather.bytes, g_gather.bytes + 32, 4);
+  g_gather.n -= 32;
+}
 
 uint32_t mmio_read32(CPU& c, uint32_t ea) { return mmio_read(c, ea, 4); }
 uint16_t mmio_read16(CPU& c, uint32_t ea) { return uint16_t(mmio_read(c, ea, 2)); }

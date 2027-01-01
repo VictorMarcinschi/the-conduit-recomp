@@ -164,14 +164,6 @@ double frsqrte_estimate(double x) {
   return bitsd((uint64_t(re) << 52) | (mant << 26));
 }
 
-// PEM fcmpu / fcmpo: CR field FL / FG / FE / FU, also FPSCR[FPCC] (bits 16-19).
-uint8_t fcmp(CPU& c, double a, double b, bool ordered) {
-  (void)ordered;  // VXSNAN / VXVC exception bits are not tracked
-  uint8_t r = (std::isnan(a) || std::isnan(b)) ? 1 : a < b ? 8 : a > b ? 4 : 2;
-  c.fpscr = (c.fpscr & ~0x0000F000u) | (uint32_t(r) << 12);
-  return r;
-}
-
 // PEM fctiw / fctiwz: saturating; result in the low word, high word 0xFFF80000 as Broadway leaves it.
 uint64_t fctiw(CPU& c, double b, bool truncate) {
   int32_t v;

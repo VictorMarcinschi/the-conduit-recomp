@@ -144,3 +144,89 @@ int selftest_threads(CPU& c) {
 }
 
 }  // namespace wrc
+
+// Native versions against the recompiled originals (runtime/cpu/native_fns.cpp): random, special and
+// denormal matrices, aliased outputs, both settings of FPSCR[NI]; fills of every small size and offset.
+//   conduit --selftest natives
+#if WRC_HAVE_GENERATED
+namespace wrc {
+void f_80149EF8_orig(WRC_CPU_PARAM);
+void f_80004388_orig(WRC_CPU_PARAM);
+namespace hle {
+bool fill_mem(CPU& c);
+bool mtx44_concat(CPU& c);
+}
+int selftest_natives() {
+  constexpr uint32_t kA = kHeap, kB = kHeap + 0x40, kOut = kHeap + 0x80, kBuf = kHeap + 0x1000;
+  CPU& c = *new CPU{};
+  uint64_t s = 0x9E3779B97F4A7C15ull;
+  auto rnd = [&] { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return uint32_t(s >> 16); };
+  auto run = [&](GuestFn f, uint32_t a, uint32_t b, uint32_t o) {
+    c.r[3] = a, c.r[4] = b, c.r[5] = o, c.lr = 0xDEAD0000u;
+#if WRC_DEV_CHECKS
+    c.ret_depth = 0;
+    push_ret(c, c.lr);
+#endif
+    f(c);
+  };
+  static const uint32_t kSpecial[] = {0, 0x80000000u, 0x3F800000u, 0xBF800000u, 0x7F7FFFFFu, 0x00800000u, 0x00000001u,
+                                      0x807FFFFFu, 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0x7F800001u};
+  uint64_t cases = 0, native = 0, wrong = 0;
+  for (uint32_t i = 0; i < 4000000; ++i) {
+    c.fpscr = (i & 1) ? 4 : 0;
+    fpscr_changed(c);
+    const uint32_t kind = (i >> 1) % 5;
+    uint32_t in[32], want[32], got[32];
+    for (uint32_t& w : in) {
+      const uint32_t r = rnd();
+      w = kind == 0 ? (r & 0x807FFFFFu) | ((110 + rnd() % 36) << 23)            // ordinary sizes
+        : kind == 1 ? (r & 0x807FFFFFu) | ((1 + rnd() % 254) << 23)             // any normal number
+        : kind == 2 ? (r & 0x807FFFFFu) | ((50 + rnd() % 28) << 23)             // products near the denormals
+        : kind == 3 ? (r % 8 ? (r & 0x80700000u) | ((126 + rnd() % 3) << 23) : 0)  // short, exact, zeros
+                    : (r % 16 ? (r & 0x807FFFFFu) | ((120 + rnd() % 16) << 23) : kSpecial[rnd() % 12]);
+    }
+    const uint32_t alias = rnd() % 4, out = alias == 1 ? kA : alias == 2 ? kB : kOut;
+    auto load = [&] { for (uint32_t k = 0; k < 32; ++k) wr32(c, kA + 4 * k, in[k]); };
+    auto read = [&](uint32_t* o) { for (uint32_t k = 0; k < 32; ++k) o[k] = rd32(c, (k < 16 ? kA : out) + 4 * (k & 15)); };
+    load();
+    run(f_80149EF8_orig, kA, kB, out);
+    read(want);
+    load();
+    c.r[3] = kA, c.r[4] = kB, c.r[5] = out;
+    ++cases;
+    if (!hle::mtx44_concat(c)) continue;  // left to the original
+    ++native;
+    read(got);
+    if (std::memcmp(want, got, sizeof want) && wrong++ < 5) {
+      for (uint32_t k = 16; k < 32; ++k)
+        if (want[k] != got[k]) log_write(LogLevel::Error, "selftest: matrix case %u (kind %u) word %u: 0x%08X, original 0x%08X", i, kind, k - 16, got[k], want[k]);
+    }
+  }
+  log_write(wrong ? LogLevel::Error : LogLevel::Info, "selftest matrices: %llu cases, %llu done natively, %llu wrong",
+            (unsigned long long)cases, (unsigned long long)native, (unsigned long long)wrong);
+  uint64_t fills = 0, bad = 0;
+  for (uint32_t n = 0; n < 300; ++n)
+    for (uint32_t off = 0; off < 8; ++off) {
+      const uint32_t v = rnd();
+      std::vector<uint8_t> want;
+      for (int pass = 0; pass < 2; ++pass) {
+        std::memset(host(kBuf), 0x5A, 400);
+        if (pass == 0) run(f_80004388_orig, kBuf + 16 + off, v, n);
+        else {
+          c.r[3] = kBuf + 16 + off, c.r[4] = v, c.r[5] = n;
+          if (!hle::fill_mem(c)) ++bad;
+        }
+        if (pass == 0) want.assign(host(kBuf), host(kBuf) + 400);
+        else if (std::memcmp(want.data(), host(kBuf), 400)) ++bad;
+      }
+      ++fills;
+    }
+  c.r[3] = 0xCC008000u, c.r[4] = 0, c.r[5] = 32;  // registers and ranges that leave the memory: the original's
+  if (hle::fill_mem(c)) ++bad;
+  c.r[3] = 0x817FFFF0u;
+  if (hle::fill_mem(c)) ++bad;
+  log_write(bad ? LogLevel::Error : LogLevel::Info, "selftest fills: %llu cases, %llu wrong", (unsigned long long)fills, (unsigned long long)bad);
+  return wrong || bad || native < cases / 2 ? 1 : 0;
+}
+}  // namespace wrc
+#endif

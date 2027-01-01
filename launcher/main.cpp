@@ -49,6 +49,7 @@
 
 namespace wrc {
 int selftest_threads(CPU& c);
+int selftest_natives();
 }
 
 namespace {
@@ -214,7 +215,7 @@ int main(int argc, char** argv) {
   return 0;
 #else
   wrc::crash_handler_install();
-  if (!opt.selftest.empty() && opt.selftest != "threads") {  // these need no game
+  if (!opt.selftest.empty() && opt.selftest != "threads" && opt.selftest != "natives") {  // these need no game
     const std::string dir = opt.log.empty() ? "logs/selftest" : std::filesystem::path(opt.log).parent_path().string();
     if (opt.selftest == "bindings") return wrc::input::selftest_bindings();
     if (opt.selftest == "settings") return wrc::settings::selftest(dir);
@@ -233,6 +234,7 @@ int main(int argc, char** argv) {
   uint32_t entry = wrc::load_dol(dol, &err);
   if (!entry) wrc::fatal("loading %s: %s", dol.c_str(), err.c_str());
   WRC_INFO("loaded %s, entry 0x%08X", dol.c_str(), entry);
+  if (opt.selftest == "natives") return wrc::selftest_natives();
   wrc::os::corpses_init();  // dead enemies (dev census: WRC_STRAT_CENSUS=1)
   wrc::os::frame_rate_init();  // WRC_FPS=60: the engine's own 60 fps mode
 

@@ -18,6 +18,6 @@ struct MmioBlock {
 // Register a block (called from each device's init). A block may sit inside a larger one: the
 // smallest block containing an address handles it.
 void register_block(const MmioBlock& b);
-extern void (*g_gather_write)(CPU& c, uint32_t off, uint32_t size, uint32_t v);  // 0xCC008000, set by gx_init
+extern void (*g_gather_burst)(const uint8_t* bytes);  // 32 bytes of the write-gather pipe, set by gx_init
 
 }  // namespace wrc::hw

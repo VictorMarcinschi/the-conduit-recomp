@@ -25,3 +25,7 @@
 # alpha at strat + 0x1BC / + 0x1C0). Wrapped: kept bodies ignore the death script's alpha fade
 # (runtime/os/corpses.cpp, docs/STRATS_RCJP8P.md); everything else runs the original.
 0x8009E0AC strat_set_property wrap
+# Hot in big fights, native with the same results (runtime/cpu/native_fns.cpp, --selftest natives):
+# the loop behind memset, and the 4 x 4 matrix product in paired singles.
+0x80004388 fill_mem wrap
+0x80149EF8 mtx44_concat wrap

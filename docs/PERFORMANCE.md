@@ -851,3 +851,36 @@ Checked headless in 03_01 (60 fps, frames in flight) with a table of 200: never 
 blocks for the HUD; with a budget of 140 the picture is right, 132 released, 59.8-60 fps, Vulkan validation clean. Two captures
 replay with the same pixel hash (nothing is released in them). Not checked: a run past 2,048 descriptors with the real table, the
 player's own spot, and releasing with reflections on.
+
+## The game thread in the memorial fight (2027-01-01)
+
+Player report (GitHub issue 6, GTX 1650, 8 logical processors at ~3.5 GHz, no log): 20-30 fps with the GPU at 41-47 %, the 20 fps
+picture looks like the memorial (end of chapter 03). The game thread has almost no idle time there even on the test PC, so a
+slow processor is the likely limit (not reproduced on one). What changed:
+
+- **Registers stay in registers.** Guest stores go through char pointers, so every one made the compiler write back and reload
+  the guest registers in `CPU`. Generated functions now take `CPU& __restrict` (`WRC_CPU_PARAM`, guest.h), and the memory base is a
+  field of `CPU` instead of a global.
+- **GX commands are written inline** where the address is known at compile time (`gather_put`); only every 32nd byte calls anything.
+  Before: three calls per write.
+- **Native versions** of the loop behind memset (0x80004388) and the 4 x 4 matrix product (0x80149EF8), runtime/cpu/native_fns.cpp,
+  the same results bit for bit; rare inputs (NaN results, denormals) go to the recompiled original. Float compares are inline.
+
+Measured with the engine's own frame timer (0x80624AB4: microseconds of drawing the scene, read from outside the process), ~450 frames per
+run from 48 s, headless 03_16 at 1080p / 60, rings in system memory, eight cores of one half, nothing else running, same fight
+(1,650-1,730 draws per frame), median per run:
+
+| build | scene drawing per frame |
+|---|---|
+| before | 12.76, 12.61 ms |
+| after | 11.56, 11.57 ms |
+
+**About 9 % less.** Both hold 60 fps here. It will not take the player's PC from 20 to 60 fps. Another
+project's runs took the PC in between: interrupted runs are not in the table, and a third pair did not get a quiet moment.
+Sampling profiles were too noisy for this (0.4-1 ms between runs of one build, more with other programs running); a copied exe
+also needs `_NT_SYMBOL_PATH` set to its own PDB, or the profile has no names and its idle share is wrong.
+
+Checked: PowerPC tests 76,631 vectors, 0 mismatches; `conduit --headless --selftest natives` (4 million matrices, 3.6 million
+done natively, and 2,400 fills: 0 different from the originals); thread self-test.
+
+What is left is spread over the translated drawing code: no function has more than 3 %.

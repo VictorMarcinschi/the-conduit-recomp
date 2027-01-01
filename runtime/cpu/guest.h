@@ -21,6 +21,8 @@
 
 namespace wrc {
 
+extern uint8_t* g_membase;  // see "Guest memory"
+
 struct PS {
   double ps0;
   double ps1;
@@ -40,6 +42,7 @@ struct CPU {
   uint32_t pc;              // guest address of the current function (or instruction in trace builds)
   uint32_t reserve_addr;    // lwarx / stwcx.
   bool reserve;
+  uint8_t* mem = g_membase;  // the same for every CPU; here generated code need not reload the global after a store
 #if WRC_DEV_CHECKS
   uint32_t ret_stack[4096];  // shadow return stack: every blr must return where bl pointed LR
   uint32_t ret_depth;
@@ -48,12 +51,21 @@ struct CPU {
 
 using GuestFn = void (*)(CPU&);
 
+// Parameter of generated functions. __restrict: guest stores go through char pointers, so without it
+// every store made the compiler write back and reload the registers in `c`. Holds because nothing
+// reaches a running thread's CPU other than through the reference handed down (interrupts are
+// delivered inside safe_point(c)). noescape: callees do not keep it, so a call without `c`
+// (gather_flush) leaves the registers alone.
+#if defined(__clang__)
+#define WRC_CPU_PARAM ::wrc::CPU& __restrict c __attribute__((noescape))
+#else
+#define WRC_CPU_PARAM ::wrc::CPU& c
+#endif
+
 // ---- Guest memory --------------------------------------------------------------------------
 // One reservation of 4 GiB host address space; MEM1 is mapped at 0x80000000 and 0xC0000000,
 // MEM2 at 0x90000000 and 0xD0000000 (same physical pages), locked cache at 0xE0000000.
 // Hardware registers (0xCC000000 - 0xCFFFFFFF) are handled by the runtime.
-extern uint8_t* g_membase;
-
 WRC_FORCEINLINE bool is_mmio(uint32_t ea) { return (ea >> 26) == (0xCC000000u >> 26); }
 
 uint32_t mmio_read32(CPU& c, uint32_t ea);
@@ -69,41 +81,66 @@ WRC_FORCEINLINE uint64_t bswap64(uint64_t v) { return _byteswap_uint64(v); }
 
 WRC_FORCEINLINE uint8_t* host(uint32_t ea) { return g_membase + ea; }
 
+// Write-gather pipe (0xCC008000, every GX command and vertex): bytes collect here and leave in bursts
+// of 32 (gather_flush). A write that crosses the end of a burst spills into the last 4.
+struct alignas(64) GatherPipe {
+  uint8_t bytes[36];
+  uint32_t n;
+};
+extern GatherPipe g_gather;
+void gather_flush();
+WRC_FORCEINLINE bool is_gather(uint32_t ea) { return ea - 0xCC008000u < 8; }
+WRC_FORCEINLINE void gather_put(uint32_t size, uint32_t v) {
+  const uint32_t be = bswap32(v << (8 * (4 - size))), n = g_gather.n;
+  std::memcpy(g_gather.bytes + n, &be, 4);
+  g_gather.n = n + size;
+  if (n + size >= 32) [[unlikely]]
+    gather_flush();
+}
+// Inline only where the compiler knows the address (nearly all GX code): no code for other stores.
+#if defined(__clang__)
+#define WRC_TO_GATHER(ea) (__builtin_constant_p(ea) && is_gather(ea))
+#else
+#define WRC_TO_GATHER(ea) false
+#endif
+
+WRC_FORCEINLINE uint8_t* host(CPU& c, uint32_t ea) { return c.mem + ea; }
+
 WRC_FORCEINLINE uint32_t rd32(CPU& c, uint32_t ea) {
   if (is_mmio(ea)) return mmio_read32(c, ea);
   uint32_t v;
-  std::memcpy(&v, host(ea), 4);
+  std::memcpy(&v, host(c, ea), 4);
   return bswap32(v);
 }
 WRC_FORCEINLINE uint16_t rd16(CPU& c, uint32_t ea) {
   if (is_mmio(ea)) return mmio_read16(c, ea);
   uint16_t v;
-  std::memcpy(&v, host(ea), 2);
+  std::memcpy(&v, host(c, ea), 2);
   return bswap16(v);
 }
 WRC_FORCEINLINE uint8_t rd8(CPU& c, uint32_t ea) {
   if (is_mmio(ea)) return mmio_read8(c, ea);
-  return *host(ea);
+  return *host(c, ea);
 }
 WRC_FORCEINLINE uint64_t rd64(CPU& c, uint32_t ea) {
   if (is_mmio(ea)) return (uint64_t(mmio_read32(c, ea)) << 32) | mmio_read32(c, ea + 4);
   uint64_t v;
-  std::memcpy(&v, host(ea), 8);
+  std::memcpy(&v, host(c, ea), 8);
   return bswap64(v);
 }
 WRC_FORCEINLINE void wr32(CPU& c, uint32_t ea, uint32_t v) {
-  if (is_mmio(ea)) return mmio_write32(c, ea, v);
+  if (is_mmio(ea)) return WRC_TO_GATHER(ea) ? gather_put(4, v) : mmio_write32(c, ea, v);
   v = bswap32(v);
-  std::memcpy(host(ea), &v, 4);
+  std::memcpy(host(c, ea), &v, 4);
 }
 WRC_FORCEINLINE void wr16(CPU& c, uint32_t ea, uint16_t v) {
-  if (is_mmio(ea)) return mmio_write16(c, ea, v);
+  if (is_mmio(ea)) return WRC_TO_GATHER(ea) ? gather_put(2, v) : mmio_write16(c, ea, v);
   v = bswap16(v);
-  std::memcpy(host(ea), &v, 2);
+  std::memcpy(host(c, ea), &v, 2);
 }
 WRC_FORCEINLINE void wr8(CPU& c, uint32_t ea, uint8_t v) {
-  if (is_mmio(ea)) return mmio_write8(c, ea, v);
-  *host(ea) = v;
+  if (is_mmio(ea)) return WRC_TO_GATHER(ea) ? gather_put(1, v) : mmio_write8(c, ea, v);
+  *host(c, ea) = v;
 }
 WRC_FORCEINLINE void wr64(CPU& c, uint32_t ea, uint64_t v) {
   if (is_mmio(ea)) {
@@ -112,7 +149,7 @@ WRC_FORCEINLINE void wr64(CPU& c, uint32_t ea, uint64_t v) {
     return;
   }
   v = bswap64(v);
-  std::memcpy(host(ea), &v, 8);
+  std::memcpy(host(c, ea), &v, 8);
 }
 
 // ---- Condition register --------------------------------------------------------------------
@@ -290,8 +327,13 @@ WRC_FORCEINLINE double fma_single(double a, double c, double b) {
 double fres_estimate(double b);
 double frsqrte_estimate(double b);
 
-// Compare: returns CR field bits (FL=8, FG=4, FE=2, FU=1) and updates FPSCR[FPCC].
-uint8_t fcmp(CPU& c, double a, double b, bool ordered);
+// PEM fcmpu / fcmpo: returns CR field bits (FL=8, FG=4, FE=2, FU=1) and updates FPSCR[FPCC] (bits 16-19).
+WRC_FORCEINLINE uint8_t fcmp(CPU& c, double a, double b, bool ordered) {
+  (void)ordered;  // VXSNAN / VXVC exception bits are not tracked
+  uint8_t r = (a != a || b != b) ? 1 : a < b ? 8 : a > b ? 4 : 2;
+  c.fpscr = (c.fpscr & ~0x0000F000u) | (uint32_t(r) << 12);
+  return r;
+}
 // fctiw / fctiwz: saturating conversion, result bits as stored in an FPR.
 uint64_t fctiw(CPU& c, double b, bool truncate);
 // FPSCR writes (rounding mode, NI): the runtime updates the host MXCSR.

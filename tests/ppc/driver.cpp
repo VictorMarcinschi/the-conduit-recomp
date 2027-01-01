@@ -35,7 +35,8 @@ int main(int argc, char** argv) {
   char line[8192];
   int index = 0;
   while (std::fgets(line, sizeof line, in)) {
-    std::memset(&c, 0, sizeof c);
+    std::memset(static_cast<void*>(&c), 0, sizeof c);
+    c.mem = g_membase;
     for (uint32_t i = 0; i < kScratchWords; ++i) wr32(c, kScratch + 4 * i, 0);
     char* tok = std::strtok(line, " \n");
     if (!tok) continue;

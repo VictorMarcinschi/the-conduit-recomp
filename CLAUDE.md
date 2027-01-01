@@ -392,3 +392,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2026-12-30: **Release v0.3.0**: disc images, archives and build tools in Set Up. Package from a clean clone when `package\The Conduit` holds a set-up game (make_package deletes it).
 - 2027-01-01: **"Everything is ready" without Play** (issue 5; docs/LAUNCHER.md): the launcher now finds the game files in any folder below `gamedata\extracted`, as setup.ps1 does, and
   says ready only when Play will appear. Checked with a stand-in for setup.ps1; the player's own WBFS case is not explained yet.
+- 2027-01-01: **Game thread -9 % in the memorial fight** (GitHub issue 6, slow CPU; docs/PERFORMANCE.md last section): generated functions take `CPU& __restrict`,
+  GX writes inline, native memset loop and matrix product (`--selftest natives`). Headless only; not seen live, no slow PC to check on.

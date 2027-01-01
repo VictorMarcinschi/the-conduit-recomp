@@ -278,8 +278,6 @@ void cp_write(CPU&, uint32_t off, uint32_t size, uint32_t v) {
 
 // ---- PI FIFO + gather pipe ---------------------------------------------------------------------
 uint32_t g_pi_base = 0, g_pi_end = 0, g_pi_wp = 0;  // wp: address | bit 29 wrapped
-uint8_t g_gather[32 + 4];  // a write that crosses the end of a burst spills into the last 4
-uint32_t g_gather_n = 0;
 
 // Linked mode: wait while the next burst would overwrite FIFO data the CP has not read yet. The CP only
 // ever frees more, so what is free now (g_space) can be filled without looking at its pointer again,
@@ -305,15 +303,14 @@ void wait_for_space() {
   }
 }
 
-void burst() {
+void burst(const uint8_t* bytes) {
   uint32_t a = g_pi_wp & 0x1FFFFFE0;
   bool linked = (g_ctrl_a.load(std::memory_order_relaxed) & 0x10) != 0;  // not g_cpr: the CP thread writes there
   if (g_async && linked) {
     if (g_space < 32) wait_for_space();
     g_space = g_space >= 32 ? g_space - 32 : 0;
   }
-  std::memcpy(mem(a), g_gather, 32);
-  g_gather_n = 0;
+  std::memcpy(mem(a), bytes, 32);
   a += 32;
   uint32_t wrapped = g_pi_wp & 0x20000000;
   if (a >= wrap_end(g_pi_end) && g_pi_end > g_pi_base) {
@@ -332,18 +329,8 @@ void burst() {
   }
 }
 
-void gather_write(CPU&, uint32_t, uint32_t size, uint32_t v) {
-  const uint32_t be = _byteswap_ulong(v << (8 * (4 - size)));
-  std::memcpy(g_gather + g_gather_n, &be, 4);
-  g_gather_n += size;
-  if (g_gather_n < 32) return;
-  const uint32_t rest = g_gather_n - 32;
-  burst();  // sends 32 bytes, empties the buffer
-  if (rest) {
-    std::memcpy(g_gather, g_gather + 32, 4);
-    g_gather_n = rest;
-  }
-}
+// The pipe itself is taken by the fast path (guest.h gather_put); this is the rest of its block.
+void gather_write(CPU&, uint32_t, uint32_t size, uint32_t v) { gather_put(size, v); }
 
 uint32_t gather_read(CPU& c, uint32_t, uint32_t) {
   log_once(0x6F600000ull, LogLevel::Warn, "GX: read from the write-gather pipe (function 0x%08X)", c.pc);
@@ -362,7 +349,7 @@ void pi_fifo_write(CPU&, uint32_t off, uint32_t, uint32_t v) {
   switch (off & ~3u) {
     case 0x0: g_pi_base = v & 0x3FFFFFFF; break;
     case 0x4: g_pi_end = v & 0x3FFFFFFF; break;
-    default: g_pi_wp = v & 0x3FFFFFE0; g_gather_n = 0; break;
+    default: g_pi_wp = v & 0x3FFFFFE0; g_gather.n = 0; break;
   }
 }
 
@@ -421,7 +408,7 @@ void gx_init() {
   hw::register_block({"PE", 0xCC001000, 0x100, &pe_read, &pe_write});
   hw::register_block({"PI FIFO", 0xCC00300C, 0x0C, &pi_fifo_read, &pi_fifo_write});
   hw::register_block({"GX gather pipe", 0xCC008000, 0x08, &gather_read, &gather_write});
-  hw::g_gather_write = &gather_write;
+  hw::g_gather_burst = &burst;
 }
 
 }  // namespace wrc::gx

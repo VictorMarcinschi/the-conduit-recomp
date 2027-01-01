@@ -100,7 +100,8 @@ directly (`bl`), which `register_native` cannot intercept (it only sees calls th
 dispatcher). First use: the strat VM's set-property function 0x8009E0AC (docs/STRATS_RCJP8P.md).
 
 Shape of the output (`tools/recomp/src/codegen.cpp`, runtime contract `runtime/cpu/guest.h`):
-- One `void f_XXXXXXXX(CPU&)` per guest function; internal branches are `goto`s to labels
+- One `void f_XXXXXXXX(WRC_CPU_PARAM)` per guest function (`CPU& __restrict`: guest stores cannot change the registers, so the
+  compiler may keep them in host registers between calls; nothing may reach a running thread's CPU another way); internal branches are `goto`s to labels
   emitted only where something branches; `bl` is a direct call; `b` to another function is a
   tail call (`f(c); return;`); a function without a terminator calls the next one.
 - `bctr` with a resolved table becomes `switch (c.ctr)`; other `bctr` / `bctrl` / `blrl` go

@@ -12,7 +12,9 @@ try {
   if ($LASTEXITCODE) { throw 'building wrc_recomp failed' }
   python -I tests\ppc\semantics.py gen $work
   if ($LASTEXITCODE) { throw 'generating cases failed' }
-  & "$build\wrc_recomp.exe" generate-blob "$work\cases.bin" 0x80004000 "$work\analysis.txt" tools\recomp\config\RCJP8P\hle.txt generated_tests\ppc
+  # No native replacements: the cases sit at the game's addresses, and the translation is what is tested.
+  Set-Content "$work\hle_none.txt" '# none' -Encoding ascii
+  & "$build\wrc_recomp.exe" generate-blob "$work\cases.bin" 0x80004000 "$work\analysis.txt" "$work\hle_none.txt" generated_tests\ppc
   if ($LASTEXITCODE) { throw 'recompiling cases failed' }
   & powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Config $Config -Target ppc_semantics | Out-Null
   if ($LASTEXITCODE) { throw 'building ppc_semantics failed' }
