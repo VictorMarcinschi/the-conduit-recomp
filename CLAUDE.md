@@ -399,3 +399,4 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2027-01-01: **Set Up builds the tuned guest code** (docs/PACKAGING.md step 5): the recording is committed (`tools/recomp/config/RCJP8P/guest.profdata`, `tools\build.ps1 -Tuned on|off`),
   with a fallback to the normal build when the compiler cannot read it or the tuned build fails (`setup.cmd -NoTuned`: never). Checked with the real setup in a copy; only clang 22 tried,
   not seen live, not released. A dev build stays untuned unless asked.
+- 2027-01-01: **Release v0.3.1 prepared** (not published): faster game thread, tuned guest code, launcher "ready" fix.

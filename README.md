@@ -10,8 +10,9 @@ executable. There is **no emulator** underneath: the game's code runs as x86-64 
 operating system and IOS services are reimplemented natively, the GX graphics chip's commands are
 translated to Vulkan, and the DSP's audio work (AX) is mixed by native code.
 
-**You need your own copy of the game.** This repository contains no game code, no game assets, no
-keys and nothing generated from them. You build the executable on your own PC from your own disc;
+**You need your own copy of the game.** This repository contains no game code, no game assets and no
+keys. The one thing made by running the game is a list of its functions' addresses, with hashes and counts of how
+often each part ran (`tools/recomp/config/RCJP8P/guest.profdata`); the compiler uses it to make the result faster. You build the executable on your own PC from your own disc;
 the result stays on your machine. The project never decrypts anything: a disc image is extracted by
 your own copy of Dolphin, or by you with a tool of your choice.
 

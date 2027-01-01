@@ -962,7 +962,7 @@ static INT_PTR CALLBACK welcome_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             set_text(h, IDC_WELCOME_TEXT,
                      L"This wizard builds " T_NAME L" for Windows on this PC from your own copy of the game: the "
                      L"Wii disc, European (PAL) version " T_ID L" or USA version RCJE8P.\n\n"
-                     L"This package contains no part of the game - no game files, no keys and nothing made from them. "
+                     L"This package contains no part of the game - no game files, no game code and no keys. "
                      L"It never decrypts anything: a disc image is extracted by your own copy of Dolphin or "
                      L"DolphinTool. Everything else is made here, nothing is uploaded, and build tools are downloaded only if you ask for it.\n\n"
                      L"What happens:\n"

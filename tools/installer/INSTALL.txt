@@ -2,8 +2,8 @@ The Conduit for Windows - installation
 =====================================
 
 A native Windows build of The Conduit (Wii, 2009), made by statically recompiling the game's own code. You build
-it on your PC from your own copy of the game. This package contains no part of the game: no game files, no keys
-and nothing made from them. It never decrypts anything and uploads nothing; it downloads build tools only if you ask it to. Keep it that way: never
+it on your PC from your own copy of the game. This package contains no part of the game: no game files, no keys,
+no game code (only a list of function addresses with hashes and counts, which makes the build faster). It never decrypts anything and uploads nothing; it downloads build tools only if you ask it to. Keep it that way: never
 share your game files, your build or your saves.
 
 
