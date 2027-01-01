@@ -884,3 +884,34 @@ Checked: PowerPC tests 76,631 vectors, 0 mismatches; `conduit --headless --selft
 done natively, and 2,400 fills: 0 different from the originals); thread self-test.
 
 What is left is spread over the translated drawing code: no function has more than 3 %.
+
+## Guest code tuned from recorded play (2027-01-01, build options, off)
+
+`WRC_PGO=generate` builds guest code that counts what runs; `WRC_PGO=<file.profdata>` lets the compiler lay out and inline by those
+counts. `WRC_THINLTO=ON` also optimises across source files at link time. Both are CMake options, empty / off by default: the normal
+build and the releases are as before.
+
+Recorded: 56 s headless each of 03_16, 01_01, 02_01, 03_01, 05_01 and 06_05. 04_01 was left out to see whether it helps play that was
+not recorded. Same measure as the section above (median scene drawing per frame, one value per run, quiet PC):
+
+| build | 03_16, 1,650-1,730 draws | 03_16, 1,810-1,940 draws | 04_01 (not recorded) |
+|---|---|---|---|
+| normal | 11.31, 11.41 ms | 13.40, 13.79 ms | 9.76, 9.26 ms |
+| profile | - | 11.55, 12.30 ms | 7.86, 8.69 ms |
+| profile + ThinLTO | 8.28, 10.20, 10.15, 9.57 ms | - | 8.48, 8.49 ms |
+
+So about 11-16 % less than the normal build, also where nothing was recorded. The fight goes one of two ways per run, so its columns
+are not comparable with each other. Whether ThinLTO adds anything is not clear: no gain over the profile alone in 04_01.
+
+Checked, both variants: PowerPC tests 76,631 vectors, 0 mismatches; `--selftest natives` and `threads`. ThinLTO: 04_01 picture right,
+game clock x1.00. Not seen live.
+
+Recipe: configure a build folder of its own (`cmake --preset release -B build/pgogen -DWRC_PGO=generate`), run each level with
+`--seconds` (the profile is written when that time is up; closing the window loses it) and `LLVM_PROFILE_FILE=<level>.profraw`,
+then `llvm-profdata merge --sparse -o guest.profdata *.profraw`, and configure another folder with `-DWRC_PGO=<absolute path>`.
+The recording of these runs is in `gamedata/analysis/pgo/` (ignored). Record again when the generated code or guest.h changes: functions whose
+shape changed lose their counts.
+
+Before this could reach players: everybody compiles on their own PC, so the profile (5 MB, 0.34 MB zipped: function addresses,
+counts and hashes) would have to come with the release, and a clang older than the one that wrote it cannot read it, so the
+set-up would have to fall back to the normal build.

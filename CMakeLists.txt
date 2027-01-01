@@ -23,6 +23,12 @@ add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 option(WRC_DEV_CHECKS "Development checks: unresolved guest calls fail with their address" ON)
 option(WRC_TRACE_ENTRY "Function-entry trace hook in guest code (WRC_TRACE_FUNCS), dev tool" OFF)
 
+option(WRC_THINLTO "Optimise across source files at link time (clang-cl + lld-link)" OFF)
+if(WRC_THINLTO)
+  add_compile_options(/clang:-flto=thin)
+endif()
+set(WRC_PGO "" CACHE STRING "Guest code: 'generate' = record a profile, a .profdata path = use it, empty = off")
+
 find_package(Vulkan 1.3 QUIET)
 if(Vulkan_FOUND)
   message(STATUS "Vulkan SDK: ${Vulkan_INCLUDE_DIRS}")
@@ -168,6 +174,18 @@ if(WRC_GENERATED_SOURCES)
   # temporaries the generator emits unconditionally are not warnings.
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(wrc_guest PRIVATE /O2 -Wno-unused-label -Wno-unused-variable -Wno-unused-but-set-variable)
+    # Profile-guided guest code (docs/PERFORMANCE.md): WRC_PGO=generate counts what runs (written at the end of a
+    # --seconds run, LLVM_PROFILE_FILE), WRC_PGO=<file.profdata> optimises with it. Empty: neither.
+    if(WRC_PGO STREQUAL "generate")
+      target_compile_options(wrc_guest PRIVATE /clang:-fprofile-generate)
+      execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /clang:-print-resource-dir OUTPUT_VARIABLE WRC_CLANG_RES
+                      OUTPUT_STRIP_TRAILING_WHITESPACE)
+      file(TO_CMAKE_PATH "${WRC_CLANG_RES}" WRC_CLANG_RES)
+      target_link_libraries(wrc_guest PUBLIC "${WRC_CLANG_RES}/lib/windows/clang_rt.profile-x86_64.lib")
+      target_compile_definitions(wrc_guest PUBLIC WRC_PGO_GENERATE=1)
+    elseif(WRC_PGO)
+      target_compile_options(wrc_guest PRIVATE "/clang:-fprofile-use=${WRC_PGO}" -Wno-profile-instr-unprofiled)
+    endif()
   else()
     target_compile_options(wrc_guest PRIVATE /O2 /bigobj)
   endif()

@@ -394,3 +394,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   says ready only when Play will appear. Checked with a stand-in for setup.ps1; the player's own WBFS case is not explained yet.
 - 2027-01-01: **Game thread -9 % in the memorial fight** (GitHub issue 6, slow CPU; docs/PERFORMANCE.md last section): generated functions take `CPU& __restrict`,
   GX writes inline, native memset loop and matrix product (`--selftest natives`). Headless only; not seen live, no slow PC to check on.
+- 2027-01-01: **Guest code tuned from recorded play, build options, off** (`WRC_PGO`, `WRC_THINLTO`; docs/PERFORMANCE.md last section): scene drawing another
+  11-16 % down headless, also in a level that was not recorded. Not in releases: the profile would have to ship and needs the same or a newer clang.

@@ -47,6 +47,9 @@
 #include "os/title_symbols.h"
 #endif
 
+#ifdef WRC_PGO_GENERATE
+extern "C" int __llvm_profile_write_file(void);
+#endif
 namespace wrc {
 int selftest_threads(CPU& c);
 int selftest_natives();
@@ -116,6 +119,9 @@ void start_watchdog(double seconds) {
         WRC_INFO("time limit of %.0f s reached: stopping", seconds);
         wrc::os::dump_threads();
         std::fflush(nullptr);
+#ifdef WRC_PGO_GENERATE
+        __llvm_profile_write_file();
+#endif
         TerminateProcess(GetCurrentProcess(), 0);  // _Exit ran DLL shutdown, which can block in the GPU driver (run mdiff2)
       }
     }
