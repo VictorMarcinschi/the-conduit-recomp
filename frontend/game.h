@@ -25,6 +25,7 @@ Paths find_paths(const std::string& user);
 // The folder with sys and files, looked for where setup.ps1 (Find-GameRoot) accepts it; empty: no game files yet.
 std::string disc_folder(const Paths& p);
 std::string not_ready_reason(const Paths& p);  // what is missing to play, a sentence for the player; empty: ready
+std::string place_problem(const Paths& p);     // why this folder is a bad place for the game, for the player; empty: it is fine
 inline bool game_ready(const Paths& p) { return not_ready_reason(p).empty(); }
 
 struct Launch {

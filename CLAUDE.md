@@ -400,3 +400,5 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   with a fallback to the normal build when the compiler cannot read it or the tuned build fails (`setup.cmd -NoTuned`: never). Checked with the real setup in a copy; only clang 22 tried,
   not seen live, not released. A dev build stays untuned unless asked.
 - 2027-01-01: **Release v0.3.1 prepared** (not published): faster game thread, tuned guest code, launcher "ready" fix.
+- 2027-01-01: **Release v0.3.1** published. Issue 5 still not reproduced (v0.3.0 with a real WBFS ends with Play); best lead: run from a temporary folder that was deleted.
+  After the release: the launcher warns there, and Set Up works in folders with `[ ]` in the name (`-LiteralPath`; escaped `file(GLOB)`). Not released.

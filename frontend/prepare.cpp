@@ -67,6 +67,11 @@ void Setup::start(const Paths& p, const SetupArgs& a) {
   text = line_ = "Starting";
   last_.clear();
   code_ = -1;
+  if (!exists(p.root + "\\tools\\installer\\setup.ps1")) {  // the .exe alone, started inside the ZIP
+    state = kFailed;
+    text = place_problem(p);
+    return;
+  }
   HANDLE rd = nullptr, wr = nullptr, process = nullptr;
   SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
   CreatePipe(&rd, &wr, &sa, 0);

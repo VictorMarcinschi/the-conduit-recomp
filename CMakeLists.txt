@@ -164,7 +164,8 @@ endif()
 
 # --- Generated guest code (git-ignored, produced from your own main.dol / RELs) -------
 set(WRC_GENERATED_DIR "${CMAKE_SOURCE_DIR}/generated" CACHE PATH "Recompiler output")
-file(GLOB WRC_GENERATED_SOURCES CONFIGURE_DEPENDS "${WRC_GENERATED_DIR}/*.cpp")
+string(REPLACE "[" "[[]" WRC_GENERATED_GLOB "${WRC_GENERATED_DIR}")  # a [ in the folder's name is not a pattern
+file(GLOB WRC_GENERATED_SOURCES CONFIGURE_DEPENDS "${WRC_GENERATED_GLOB}/*.cpp")
 
 if(WRC_GENERATED_SOURCES)
   add_library(wrc_guest STATIC ${WRC_GENERATED_SOURCES})
@@ -219,7 +220,8 @@ target_compile_definitions(conduit PRIVATE WRC_HAVE_GENERATED=$<BOOL:${WRC_GENER
 
 # --- Instruction semantics tests (tests/ppc/semantics.py writes generated_tests/) -------------
 set(WRC_TESTS_GENERATED_DIR "${CMAKE_SOURCE_DIR}/generated_tests/ppc")
-file(GLOB WRC_TEST_GENERATED_SOURCES CONFIGURE_DEPENDS "${WRC_TESTS_GENERATED_DIR}/*.cpp")
+string(REPLACE "[" "[[]" WRC_TESTS_GENERATED_GLOB "${WRC_TESTS_GENERATED_DIR}")
+file(GLOB WRC_TEST_GENERATED_SOURCES CONFIGURE_DEPENDS "${WRC_TESTS_GENERATED_GLOB}/*.cpp")
 if(WRC_TEST_GENERATED_SOURCES)
   add_executable(ppc_semantics tests/ppc/driver.cpp ${WRC_TEST_GENERATED_SOURCES})
   target_include_directories(ppc_semantics PRIVATE ${WRC_TESTS_GENERATED_DIR})

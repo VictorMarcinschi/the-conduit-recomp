@@ -440,7 +440,10 @@ struct App {
       c.text(1, items[size_t(i)], 164, y, 46, with_alpha(f ? kLight : kDim, a), 0, 1);
       hits.push_back({130, y - 46, 520, 64, kIdHome + i});
     }
-    if (!ready()) c.text(0, "The game is made on this PC from your own disc. Set it up once to play.", 164, 926, 26, with_alpha(kText, a));
+    if (const std::string why = place_problem(paths); !why.empty()) {
+      float y = 888;
+      for (const std::string& l : c.wrap(0, why, 26, 1150)) c.text(0, l, 164, y, 26, with_alpha(kRed, a)), y += 36;
+    } else if (!ready()) c.text(0, "The game is made on this PC from your own disc. Set it up once to play.", 164, 926, 26, with_alpha(kText, a));
     hints(c, {{"Enter", "A", "Cross", "Select"}, {"F11", "", "", "Fullscreen"}});
   }
   void draw_settings(Canvas& c, float a) {
@@ -557,7 +560,9 @@ struct App {
     };
     if (setup.state == Setup::kIdle || setup.state == Setup::kFailed) {
       const bool failed = setup.state == Setup::kFailed, tools = failed && !setup.missing.empty();  // then the reason needs the room
-      if (!failed) para("This program contains nothing from the game. It turns your own copy into a Windows program, on this PC, once.", kText);
+      const std::string place = failed ? std::string() : place_problem(paths);
+      if (!place.empty()) para(place, kRed);
+      else if (!failed) para("This program contains nothing from the game. It turns your own copy into a Windows program, on this PC, once.", kText);
       if (!tools) para("You need your own copy of the Wii game (Europe, RCJP8P, or USA, RCJE8P): a disc image (ISO, WBFS, RVZ), the folder of its "
            "extracted data partition, or a ZIP, 7z or RAR with either. A disc image also needs Dolphin, which extracts it; the set-up can download it.", kText);
       if (!failed) para("The set-up uses Visual Studio with C++, clang-cl and CMake, and the Vulkan SDK. If they are missing it offers to install them.", kDim);
@@ -583,6 +588,7 @@ struct App {
       }
     } else {
       para(setup.state == Setup::kDone ? "Everything is ready." : setup.text, kText);
+      if (const std::string why = place_problem(paths); !why.empty()) para(why, kRed);
       c.panel(160, y, 1150, 14, with_alpha(kFaint, a), 4, 1.5f);
       c.panel(160, y, std::max(14.0f, 1150 * setup.progress), 14, with_alpha(kLight, a), 4);
       y += 70;

@@ -90,6 +90,25 @@ std::string disc_folder(const Paths& p) {
   return m && b[1] == L':' ? game_root(utf8(std::wstring(b, m))) : std::string();
 }
 
+std::string place_problem(const Paths& p) {
+  if (!exists(p.root + "\\tools\\installer\\setup.ps1"))
+    return "TheConduit.exe is here without the files it needs. Unpack the whole ZIP file into a folder of its own, for example "
+           "D:\\Games\\The Conduit, and start it from there.";
+  // started from inside an archive: the archive program unpacks to the temporary folder and deletes that when it closes
+  const auto full = [](const std::wstring& s) {
+    wchar_t b[32768];
+    const DWORD n = GetLongPathNameW(s.c_str(), b, 32768);  // (TEMP is often a short name, C:\Users\LONGNA~1)
+    return n && n < 32768 ? std::wstring(b, n) : s;
+  };
+  wchar_t t[MAX_PATH + 2];
+  const DWORD n = GetTempPathW(MAX_PATH + 2, t);
+  const std::wstring temp = n && n < MAX_PATH + 2 ? full(t) : std::wstring(), root = full(wide(p.root)) + L"\\";
+  if (temp.size() > 3 && _wcsnicmp(root.c_str(), temp.c_str(), temp.size()) == 0)
+    return "This is a temporary folder, which can be deleted at any time, with the game and your saves in it. Close this program, "
+           "unpack the ZIP file into a folder of its own, for example D:\\Games\\The Conduit, and start it from there.";
+  return {};
+}
+
 std::string not_ready_reason(const Paths& p) {
   if (!exists(p.game)) return "The game program is missing: " + p.game + ". If your antivirus removed it, restore it there, then set up again.";
   if (disc_folder(p).empty()) return "The game files are missing: there is no sys\\main.dol in " + p.disc + ". Choose your copy of the game again.";

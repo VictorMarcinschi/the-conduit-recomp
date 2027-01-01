@@ -58,7 +58,7 @@ if ($Wizard) {
     try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
 }
 $Repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-Set-Location $Repo
+Set-Location -LiteralPath $Repo  # (everywhere -LiteralPath: [ ] in a folder name are wildcards otherwise)
 $TitleId = 'RCJP8P'
 $GameName = 'The Conduit'
 $HashList = Join-Path $Repo 'tools\recomp\config\RCJP8P\extract_sha1.txt'
@@ -70,7 +70,7 @@ $Steps = 6
 
 New-Item -ItemType Directory -Force $Gamedata | Out-Null
 $LogFile = Join-Path $Gamedata ("setup_{0}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
-try { Start-Transcript -Path $LogFile -Append | Out-Null } catch {}
+try { Start-Transcript -LiteralPath $LogFile -Append | Out-Null } catch {}
 
 function Say([string]$m) { Write-Host $m }
 function Note([string]$m) { Write-Host $m -ForegroundColor Gray }
@@ -393,7 +393,7 @@ Say '    the extracted DATA partition, or a .zip / .7z / .rar with either'
 Record 'install' 'title' $TitleId
 Record 'install' 'root' $Repo
 $ver = Join-Path $Repo 'VERSION.txt'
-Record 'install' 'version' $(if (Test-Path $ver) { (Get-Content -LiteralPath $ver -TotalCount 1) } else { 'development folder' })
+Record 'install' 'version' $(if (Test-Path -LiteralPath $ver) { (Get-Content -LiteralPath $ver -TotalCount 1) } else { 'development folder' })
 Record 'install' 'date' (Get-Date -Format 'yyyy-MM-dd HH:mm')
 Record 'items' 'log' 'gamedata\setup_*.log'            # (also the wizard's setup_wizard_<date>.log)
 Record 'items' 'choices' 'gamedata\setup_wizard.ini'   # (the wizard's remembered choices)
@@ -412,12 +412,12 @@ if ($Jobs -le 0) { $Jobs = [Math]::Max(1, [Math]::Min([int]$cpu.NumberOfLogicalP
 Say "Parallel compiles: $Jobs (-Jobs <n> changes it)"
 $gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name } | ForEach-Object { $_.Name.Trim() })
 Say "Graphics: $($gpus -join ', ')"
-if (-not (Test-Path (Join-Path $env:SystemRoot 'System32\vulkan-1.dll'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\vulkan-1.dll'))) {
     Todo '  No Vulkan runtime (vulkan-1.dll) in Windows: install the newest driver for your graphics card. The game draws with Vulkan 1.3.'
 }
 Note '  (The game needs a Vulkan 1.3 card; the ray-traced extras need ray queries, 4K at 60 fps a fast card.)'
 $haveGame = [bool](Find-GameRoot $Extracted) -or ($InPlace -and $GameFolder)
-$haveBuild = Test-Path $Exe
+$haveBuild = Test-Path -LiteralPath $Exe
 $needGB = 1 + $(if ($haveGame) { 0 } else { 3 }) + $(if ($haveBuild) { 0 } else { 2 })
 $free = Free-GB $Repo
 Say "Free disk space on this drive: $free GB (still needed: about $needGB GB)"
@@ -445,12 +445,12 @@ What to do: install the Vulkan SDK (1.3 or newer, free) from https://vulkan.luna
 "@
 # each returns the reason the tool cannot be used, '' when it is there
 function Check-Vs {
-    if (-not (Test-Path $vswhere)) { return "Visual Studio was not found.`n$vsWhy" }
+    if (-not (Test-Path -LiteralPath $vswhere)) { return "Visual Studio was not found.`n$vsWhy" }
     $script:vs = @(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)[0]
     if (-not $vs) { return "Visual Studio is installed, but without the C++ tools.`n$vsWhy" }
-    if (-not (Test-Path (Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-cl.exe'))) { return "clang-cl is missing in $vs (the component ""C++ Clang tools for Windows"").`n$vsWhy" }
+    if (-not (Test-Path -LiteralPath (Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-cl.exe'))) { return "clang-cl is missing in $vs (the component ""C++ Clang tools for Windows"").`n$vsWhy" }
     $cmDir = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake'
-    if (-not (Test-Path (Join-Path $cmDir 'CMake\bin\cmake.exe')) -or -not (Test-Path (Join-Path $cmDir 'Ninja\ninja.exe'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $cmDir 'CMake\bin\cmake.exe')) -or -not (Test-Path -LiteralPath (Join-Path $cmDir 'Ninja\ninja.exe'))) {
         return "CMake / Ninja are missing in $vs (the component ""C++ CMake tools for Windows"").`n$vsWhy"
     }
     return ''
@@ -482,7 +482,7 @@ if (-not $SkipBuild) {
         Fail 'building the recompiler failed (see the messages above)'
     }
 }
-if (-not (Test-Path $recomp)) { Fail "the recompiler was not built ($recomp)" }
+if (-not (Test-Path -LiteralPath $recomp)) { Fail "the recompiler was not built ($recomp)" }
 Say 'recompiler ready'
 
 Step 3 'Your game files' 'Your copy of the game: every file is checked before anything is built.'
@@ -649,8 +649,8 @@ if (-not $SkipBuild) {
     }
     Say ("built in {0:N1} minutes" -f ((Get-Date) - $t0).TotalMinutes)
 }
-if (-not (Test-Path $Exe)) { Fail "the game executable was not built ($Exe)" }
-if (-not (Test-Path (Join-Path $BuildDir 'shaders\gx_uber_vert.h'))) { Fail "the game was built without its Vulkan renderer (CMake did not find the Vulkan SDK). Check the Vulkan SDK installation and $(Again).`n$sdkWhy" }
+if (-not (Test-Path -LiteralPath $Exe)) { Fail "the game executable was not built ($Exe)" }
+if (-not (Test-Path -LiteralPath (Join-Path $BuildDir 'shaders\gx_uber_vert.h'))) { Fail "the game was built without its Vulkan renderer (CMake did not find the Vulkan SDK). Check the Vulkan SDK installation and $(Again).`n$sdkWhy" }
 Say "game: $Exe"
 
 if ($Launcher) { Step 6 'Finishing' 'Your saves folder and play.cmd; RecompLauncher starts the game.' }
@@ -677,22 +677,22 @@ foreach ($k in $onMap.Keys) { if ($on -contains $k) { $envLines += "set $($onMap
 $play = Join-Path $Repo 'play.cmd'
 @('@echo off', 'rem Starts The Conduit (written by the setup). The lines below change PC additions; without them the',
   'rem game uses its PC defaults: 60 fps, resolution fit to the display, fullscreen, dead enemies stay, frames in flight, frames shown when made, level files in memory, shaders per material, slower idle pause menu, Quit to Desktop in the main menu. Ray tracing is off (WRC_RT_AO=1, WRC_RT_GI=1, WRC_RT_SHADOWS=1 turn it on).', 'setlocal') +
-  $envLines + @("start `"`" `"$Exe`" $runArgs") | Set-Content -Path $play -Encoding ASCII
+  $envLines + @("start `"`" `"$Exe`" $runArgs") | Set-Content -LiteralPath $play -Encoding ASCII
 Record 'items' 'play' 'play.cmd'
 Say "play.cmd: $play$(if ($envLines) { " (sets: $(($envLines | ForEach-Object { $_.Substring(4) }) -join ', '))" } else { ' (the PC defaults)' })"
 # the shortcut's icon: the emblem of your disc's banner (files\opening.bnr), kept in gamedata\ with your files
 $icon = Join-Path $Gamedata 'conduit.ico'
 $bnr = Join-Path $game 'files\opening.bnr'
-if (-not (Test-Path $icon) -and (Test-Path $bnr)) {
+if (-not (Test-Path -LiteralPath $icon) -and (Test-Path -LiteralPath $bnr)) {
     try { $used = [WrcSetup]::BannerIcon($bnr, $icon, @('ASE_icon.tpl', 'raptor_icon_small.tpl')); Say "shortcut icon: $icon (from $used in your disc's banner)" }
     catch { Note "no shortcut icon from the banner ($($_.Exception.Message)); the shortcuts use the program's own" }
 }
-if (Test-Path $icon) { Record 'items' 'icon' (Rel $icon) }
+if (Test-Path -LiteralPath $icon) { Record 'items' 'icon' (Rel $icon) }
 # what the shortcuts start: the launcher (the game itself where there is none), or play.cmd (minimised) when PC additions are turned off
 if ($envLines) {
     $target = Join-Path $env:SystemRoot 'System32\cmd.exe'
     $targetArgs = "/c `"$play`""
-} elseif (Test-Path ($menu = Join-Path $Repo 'TheConduit.exe')) {  # the launcher: settings, controls, play
+} elseif (Test-Path -LiteralPath ($menu = Join-Path $Repo 'TheConduit.exe')) {  # the launcher: settings, controls, play
     $target = $menu; $targetArgs = "--user `"$User`""
 } else { $target = $Exe; $targetArgs = $runArgs }
 # (the wizard makes the shortcuts on its Ready page, from these)
@@ -701,7 +701,7 @@ Mark "RESULT args $runArgs"
 Mark "RESULT target $target"
 Mark "RESULT targetargs $targetArgs"
 Mark "RESULT workdir $Repo"
-if (Test-Path $icon) { Mark "RESULT icon $icon" }
+if (Test-Path -LiteralPath $icon) { Mark "RESULT icon $icon" }
 if (-not $NoShortcut) {
     $ws = New-Object -ComObject WScript.Shell
     foreach ($s in @(@{ k = 'desktop'; d = [Environment]::GetFolderPath('Desktop') }, @{ k = 'start'; d = [Environment]::GetFolderPath('Programs') })) {
@@ -713,7 +713,7 @@ if (-not $NoShortcut) {
         $lnk.WorkingDirectory = $Repo
         $lnk.Description = 'The Conduit (static recompilation, built from your own game files)'
         if ($envLines) { $lnk.WindowStyle = 7 }  # (minimised: play.cmd's console)
-        if (Test-Path $icon) { $lnk.IconLocation = "$icon,0" } elseif (-not $envLines) { $lnk.IconLocation = "$Exe,0" }
+        if (Test-Path -LiteralPath $icon) { $lnk.IconLocation = "$icon,0" } elseif (-not $envLines) { $lnk.IconLocation = "$Exe,0" }
         $lnk.Save()
         Say "shortcut: $path"
     }

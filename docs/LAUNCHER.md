@@ -17,6 +17,9 @@ holds no game code: it writes `settings.ini` and starts `build\release\conduit.e
   It says "ready" only when Play will appear: `conduit.exe` and the game files are both there, else it names what is
   missing (`not_ready_reason`). The game files are looked for where setup.ps1's `Find-GameRoot` accepts them:
   `gamedata\extracted`, its `DATA`, or any one folder below it (keep the two in step).
+- **Bad places** (`place_problem`): below the temporary folder (an archive program runs the .exe there and deletes it all
+  afterwards) the menu and Set Up say so in red, but everything still works; the .exe without `tools\installer\setup.ps1`
+  (Explorer unpacks only the .exe) says to unpack the whole ZIP, and Set Up stops with that.
 
 ## settings.ini
 

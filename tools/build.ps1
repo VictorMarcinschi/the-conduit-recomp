@@ -20,7 +20,7 @@ if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
 # The Vulkan SDK installer sets VULKAN_SDK machine-wide; shells started before the install lack it.
 if (-not $env:VULKAN_SDK) { $env:VULKAN_SDK = [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine') }
 $preset = $Config.ToLower()
-Push-Location $root
+Push-Location -LiteralPath $root
 try {
   # Builds run below normal priority so they never starve a running game or the desktop.
   [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
