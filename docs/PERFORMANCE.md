@@ -885,11 +885,11 @@ done natively, and 2,400 fills: 0 different from the originals); thread self-tes
 
 What is left is spread over the translated drawing code: no function has more than 3 %.
 
-## Guest code tuned from recorded play (2027-01-01, build options, off)
+## Guest code tuned from recorded play (2027-01-01, used by Set Up)
 
 `WRC_PGO=generate` builds guest code that counts what runs; `WRC_PGO=<file.profdata>` lets the compiler lay out and inline by those
-counts. `WRC_THINLTO=ON` also optimises across source files at link time. Both are CMake options, empty / off by default: the normal
-build and the releases are as before.
+counts. `WRC_THINLTO=ON` also optimises across source files at link time. Both are CMake options, empty / off by default. Set Up builds
+with the profile (`tools\build.ps1 -Tuned on`), without ThinLTO.
 
 Recorded: 56 s headless each of 03_16, 01_01, 02_01, 03_01, 05_01 and 06_05. 04_01 was left out to see whether it helps play that was
 not recorded. Same measure as the section above (median scene drawing per frame, one value per run, quiet PC):
@@ -912,6 +912,8 @@ then `llvm-profdata merge --sparse -o guest.profdata *.profraw`, and configure a
 The recording of these runs is in `gamedata/analysis/pgo/` (ignored). Record again when the generated code or guest.h changes: functions whose
 shape changed lose their counts.
 
-Before this could reach players: everybody compiles on their own PC, so the profile (5 MB, 0.34 MB zipped: function addresses,
-counts and hashes) would have to come with the release, and a clang older than the one that wrote it cannot read it, so the
-set-up would have to fall back to the normal build.
+**For players** (everybody compiles on their own PC): the recording is committed as `tools/recomp/config/RCJP8P/guest.profdata`
+(5 MB, 0.34 MB zipped; function addresses, hashes and counts). After recording again, write it with
+`llvm-profdata merge --sparse --write-prev-version`: that gives format 11 instead of 13, same counts, which older compilers
+should be able to read (not tried: only clang 22 here). An unreadable recording or a failed tuned build ends in the normal build
+(docs/PACKAGING.md, step 5).

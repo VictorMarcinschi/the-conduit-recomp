@@ -43,7 +43,11 @@ and its install record, Settings > Apps entry and uninstall wizard, adapted to t
 4. **Recompile:** `wrc_recomp generate <main.dol> analysis.txt hle.txt generated`; skipped when
    `generated\wrc_setup_stamp.txt` holds the same SHA-256 of main.dol, the two config files and the recompiler.
 5. **Build:** `tools\build.ps1 -Config Release -Jobs n -Target conduit` (Ninja's `[n/N]` become the progress bar;
-   the build script itself runs below normal priority).
+   the build script itself runs below normal priority). The guest code is optimised with a recording of play
+   (`-Tuned on`, `tools\recomp\config\RCJP8P\guest.profdata`: function addresses, hashes and counts, no game code or data;
+   docs/PERFORMANCE.md "Guest code tuned from recorded play"). Two fallbacks to the normal build: CMake tries the
+   recording on an empty file first and leaves it out when this compiler cannot read it ("Guest code: not tuned, ...");
+   when the tuned build itself fails, the setup builds once more without it. `setup.cmd -NoTuned` never uses it.
 6. **Finishing:** the user folder (`--user`, default `userdata`), `play.cmd`, the shortcut icon, the shortcuts
    (console only; the wizard makes them on its Ready page from the `##RESULT` lines).
 

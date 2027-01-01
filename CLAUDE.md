@@ -396,3 +396,6 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
   GX writes inline, native memset loop and matrix product (`--selftest natives`). Headless only; not seen live, no slow PC to check on.
 - 2027-01-01: **Guest code tuned from recorded play, build options, off** (`WRC_PGO`, `WRC_THINLTO`; docs/PERFORMANCE.md last section): scene drawing another
   11-16 % down headless, also in a level that was not recorded. Not in releases: the profile would have to ship and needs the same or a newer clang.
+- 2027-01-01: **Set Up builds the tuned guest code** (docs/PACKAGING.md step 5): the recording is committed (`tools/recomp/config/RCJP8P/guest.profdata`, `tools\build.ps1 -Tuned on|off`),
+  with a fallback to the normal build when the compiler cannot read it or the tuned build fails (`setup.cmd -NoTuned`: never). Checked with the real setup in a copy; only clang 22 tried,
+  not seen live, not released. A dev build stays untuned unless asked.

@@ -1,9 +1,12 @@
 # Configure and build inside the VS developer shell (clang-cl + Ninja from the VS install).
-#   tools\build.ps1 [-Config Debug|Release] [-Jobs N] [-Target conduit]
+#   tools\build.ps1 [-Config Debug|Release] [-Jobs N] [-Target conduit] [-Tuned on|off]
+# -Tuned on: guest code optimised with the recorded play in tools\recomp\config\RCJP8P\guest.profdata (setup.ps1 does this;
+# docs/PERFORMANCE.md); off: without; not given: as this build folder was configured last (a new one: without).
 param(
   [ValidateSet('Debug', 'Release', 'Trace')][string]$Config = 'Debug',
   [int]$Jobs = 6,
-  [string]$Target = ''
+  [string]$Target = '',
+  [ValidateSet('', 'on', 'off')][string]$Tuned = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -21,7 +24,10 @@ Push-Location $root
 try {
   # Builds run below normal priority so they never starve a running game or the desktop.
   [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
-  cmake --preset $preset
+  $configArgs = @('--preset', $preset)
+  if ($Tuned -eq 'on') { $configArgs += '-DWRC_PGO=' + (Join-Path $root 'tools\recomp\config\RCJP8P\guest.profdata').Replace('\', '/') }
+  elseif ($Tuned -eq 'off') { $configArgs += '-DWRC_PGO=' }
+  cmake @configArgs
   if ($LASTEXITCODE) { throw "configure failed ($LASTEXITCODE)" }
   $buildArgs = @('--build', '--preset', $preset, '--parallel', $Jobs)
   if ($Target) { $buildArgs += @('--target', $Target) }

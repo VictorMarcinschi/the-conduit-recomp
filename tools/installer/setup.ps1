@@ -16,6 +16,7 @@ Options: -DolphinTool <path of DolphinTool.exe or its folder> (for disc images; 
   -ToolsOnly                        only checks (and installs) the build tools
   -UserDir userdata  -Jobs <n> (parallel compiles; default from the memory)  -NoShortcut
   -NonInteractive (fail instead of asking)  -SkipBuild (reuse an existing build)
+  -NoTuned  builds the game code without the recorded play that makes it faster (docs/PERFORMANCE.md)
   -PcOff <list>  PC additions to turn off in the shortcut (play.cmd): fps,res,fullscreen,bodies,
                  frames,present,preload,shaders,idle,quit or all.
                  Default: none, so the game's own PC defaults apply (60 fps, resolution fit to the display,
@@ -42,7 +43,7 @@ param(
     [Alias('Game')][string]$GameFolder = '', [switch]$InPlace, [string]$DolphinTool = '',
     [string]$InstallTools = '', [string]$AcceptLicenses = '', [switch]$ToolsOnly,
     [string]$UserDir = 'userdata', [int]$Jobs = 0,
-    [switch]$NoShortcut, [switch]$NonInteractive, [switch]$SkipBuild,
+    [switch]$NoShortcut, [switch]$NonInteractive, [switch]$SkipBuild, [switch]$NoTuned,
     [string]$PcOff = '', [string]$PcOn = '', [string]$ResScale = 'auto',
     [switch]$Wizard, [switch]$Launcher
 )
@@ -473,9 +474,11 @@ $env:PATH = (Split-Path -Parent $vswhere) + ';' + $env:PATH
 $recomp = Join-Path $BuildDir 'wrc_recomp.exe'
 $buildPs = Join-Path $Repo 'tools\build.ps1'
 $ninja = '^\[(?<d>\d+)/(?<t>\d+)\]'
+# the game code is optimised with a recording of play when it is there; CMake leaves it out when the compiler cannot read it
+$tuned = if (-not $NoTuned -and (Test-Path -LiteralPath (Join-Path $Repo 'tools\recomp\config\RCJP8P\guest.profdata'))) { 'on' } else { 'off' }
 Record 'items' 'build' 'build'
 if (-not $SkipBuild) {
-    if ((Invoke-Shown 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildPs, '-Config', 'Release', '-Jobs', "$Jobs", '-Target', 'wrc_recomp') $ninja) -ne 0) {
+    if ((Invoke-Shown 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildPs, '-Config', 'Release', '-Jobs', "$Jobs", '-Tuned', $tuned, '-Target', 'wrc_recomp') $ninja) -ne 0) {
         Fail 'building the recompiler failed (see the messages above)'
     }
 }
@@ -635,7 +638,13 @@ Step 5 'Building the game' "The recompiled code and the runtime are compiled int
 if (Test-Path -LiteralPath $ReleaseStamp) { Remove-Item -LiteralPath $ReleaseStamp -Force }
 if (-not $SkipBuild) {
     $t0 = Get-Date
-    if ((Invoke-Shown 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildPs, '-Config', 'Release', '-Jobs', "$Jobs", '-Target', 'conduit') $ninja) -ne 0) {
+    $buildGame = { param($t) Invoke-Shown 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildPs, '-Config', 'Release', '-Jobs', "$Jobs", '-Tuned', $t, '-Target', 'conduit') $ninja }
+    $code = & $buildGame $tuned
+    if ($code -ne 0 -and $tuned -eq 'on') {
+        Todo 'The build with the recorded play failed; building once more without it (the game is the same, a little slower).'
+        $code = & $buildGame 'off'
+    }
+    if ($code -ne 0) {
         Fail "building the game failed (see the messages above). If the compiler ran out of memory, $(if ($Launcher) { 'close other programs and press Set Up again' } else { "$(if ($Wizard) { 'press Back, set fewer parallel compiles in the options (' } else { 'run setup.cmd -Jobs ' })$([Math]::Max(1, [int]($Jobs / 2)))$(if ($Wizard) { ') and press Retry' })" })"
     }
     Say ("built in {0:N1} minutes" -f ((Get-Date) - $t0).TotalMinutes)
