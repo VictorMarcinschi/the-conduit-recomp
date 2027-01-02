@@ -405,3 +405,4 @@ Engine prefix: `wrc` (namespace `wrc`, env vars `WRC_*`), title only in per-titl
 - 2027-01-02: **Release v0.3.2 prepared** (not published): `[ ]` in folder names, warning in a temporary folder.
 - 2027-01-02: **Release v0.3.2** published. **Right stick settings** (issue 7; docs/INPUT.md "Direct aim"): `WRC_STICK_SPEED` (degrees/s), `WRC_STICK_CURVE=1`, `WRC_STICK_INVERT=1`,
   launcher and RecompLauncher settings; mouse sensitivity no longer changes the stick. Defaults as before (80, even) until tried live with a controller. Not released.
+- 2027-01-02: **Release v0.3.3 prepared** (not published): right stick settings.
